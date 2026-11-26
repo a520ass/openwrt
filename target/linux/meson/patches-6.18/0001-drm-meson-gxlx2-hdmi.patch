@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: local <local@localhost>
+Date: Thu, 26 Nov 2026 16:00:00 +0800
+Subject: [PATCH] drm/meson: add dedicated GXLX2 (S905L3) DW-HDMI support
+
+GXLX2 (S905L3 / S905L3b, SoC major ID 0x2a) keeps the legacy GXL display
+pipeline and HDMI PHY, but exposes the DW-HDMI controller through the
+G12A-style directly mapped register interface:
+
+  - DWC registers are byte addressed from the HDMI base
+  - TOP registers live at base + 0x8000 + index * 4
+
+No existing match data provides that combination (direct accessors plus
+GXL PHY programming), so every downstream tree so far either keeps the
+indirect window and hangs, or reuses all of the G12A match data and
+programs a PHY that is not there. Add a dedicated compatible and match
+data instead.
+
+The legacy "APB3 fail on error" writes at HDMITX_TOP_CTRL_REG (0x08) and
+HDMITX_DWC_CTRL_REG (0x18) only exist behind the indirect window. When
+the controller is directly mapped those offsets point into the DWC
+window, which stalls the interconnect and wedges the boot before
+dw_hdmi_probe() manages to read the design ID (no message after
+"meson-drm ...: Queued N outputs on vpu"). Skip them for every directly
+mapped variant.
+
+Note: the 2.97Gbps PHY bucket below reuses the ordinary GXL values.
+GXLX2 reportedly has a slightly different 297MHz setting; it is not
+needed for 1080p/1440p and is left for a follow-up.
+
+Signed-off-by: local <local@localhost>
+---
+ drivers/gpu/drm/meson/meson_dw_hdmi.c | 38 ++++++++++++++++++++++++--
+ drivers/gpu/drm/meson/meson_drv.c     |  1 +
+ 2 files changed, 37 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/meson/meson_dw_hdmi.c b/drivers/gpu/drm/meson/meson_dw_hdmi.c
+--- a/drivers/gpu/drm/meson/meson_dw_hdmi.c
++++ b/drivers/gpu/drm/meson/meson_dw_hdmi.c
+@@ -666,6 +666,25 @@ static const struct meson_dw_hdmi_data meson_dw_hdmi_gxl_data = {
+ 	.dwc_write = dw_hdmi_dwc_write,
+ 	.cntl0_init = 0x0,
+ 	.cntl1_init = PHY_CNTL1_INIT,
+ };
+ 
++/*
++ * GXLX2 (S905L3/S905L3b, SoC major ID 0x2a): the display pipeline and HDMI
++ * PHY follow the legacy GXL path, but the DW-HDMI controller uses the
++ * G12A-style directly mapped register interface: DWC registers are
++ * byte-addressed from the HDMI base and TOP registers live at
++ * "base + 0x8000 + index * 4".
++ *
++ * Never add an "amlogic,meson-gx-dw-hdmi" fallback to the DTS compatible
++ * for this variant: the legacy indirect accessors must not be selected.
++ */
++static const struct meson_dw_hdmi_data meson_dw_hdmi_gxlx2_data = {
++	.top_read = dw_hdmi_g12a_top_read,
++	.top_write = dw_hdmi_g12a_top_write,
++	.dwc_read = dw_hdmi_g12a_dwc_read,
++	.dwc_write = dw_hdmi_g12a_dwc_write,
++	.cntl0_init = 0x0,
++	.cntl1_init = PHY_CNTL1_INIT,
++};
++
+ static const struct meson_dw_hdmi_data meson_dw_hdmi_g12a_data = {
+@@ -253,3 +272,4 @@ static void meson_hdmi_phy_setup_mode(struct meson_dw_hdmi *dw_hdmi,
+ 	if (dw_hdmi_is_compatible(dw_hdmi, "amlogic,meson-gxl-dw-hdmi") ||
+-	    dw_hdmi_is_compatible(dw_hdmi, "amlogic,meson-gxm-dw-hdmi")) {
++	    dw_hdmi_is_compatible(dw_hdmi, "amlogic,meson-gxm-dw-hdmi") ||
++	    dw_hdmi_is_compatible(dw_hdmi, "amlogic,meson-gxlx2-dw-hdmi")) {
+ 		if (pixel_clock >= 371250) {
+@@ -740,3 +759,10 @@ static void meson_dw_hdmi_init(struct meson_dw_hdmi *meson_dw_hdmi)
+ 	/* Enable APB3 fail on error */
+-	if (!meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A)) {
++	/*
++	 * The APB3 control registers only exist behind the legacy indirect
++	 * window. On directly mapped variants (G12A and GXLX2) these writes
++	 * land in unrelated registers and can stall the interconnect.
++	 */
++	if (!meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A) &&
++	    !dw_hdmi_is_compatible(meson_dw_hdmi, "amlogic,meson-gxlx2-dw-hdmi") &&
++	    !dw_hdmi_is_compatible(meson_dw_hdmi, "amlogic,meson-g12a-dw-hdmi")) {
+ 		writel_bits_relaxed(BIT(15), BIT(15),
+@@ -799,4 +825,5 @@ static int meson_dw_hdmi_bind(struct device *dev, struct device *master,
+ 	if (dw_hdmi_is_compatible(meson_dw_hdmi, "amlogic,meson-gxl-dw-hdmi") ||
+ 	    dw_hdmi_is_compatible(meson_dw_hdmi, "amlogic,meson-gxm-dw-hdmi") ||
+-	    dw_hdmi_is_compatible(meson_dw_hdmi, "amlogic,meson-g12a-dw-hdmi"))
++	    dw_hdmi_is_compatible(meson_dw_hdmi, "amlogic,meson-g12a-dw-hdmi") ||
++	    dw_hdmi_is_compatible(meson_dw_hdmi, "amlogic,meson-gxlx2-dw-hdmi"))
+ 		dw_plat_data->use_drm_infoframe = true;
+@@ -886,3 +913,5 @@ static const struct of_device_id meson_dw_hdmi_of_table[] = {
+ 	{ .compatible = "amlogic,meson-g12a-dw-hdmi",
+ 	  .data = &meson_dw_hdmi_g12a_data },
++	{ .compatible = "amlogic,meson-gxlx2-dw-hdmi",
++	  .data = &meson_dw_hdmi_gxlx2_data },
+ 	{ }
+diff --git a/drivers/gpu/drm/meson/meson_drv.c b/drivers/gpu/drm/meson/meson_drv.c
+--- a/drivers/gpu/drm/meson/meson_drv.c
++++ b/drivers/gpu/drm/meson/meson_drv.c
+@@ -1135,2 +1135,3 @@ static const struct of_device_id components_dev_match[] = {
+ 	{ .compatible = "amlogic,meson-g12a-dw-hdmi" },
++	{ .compatible = "amlogic,meson-gxlx2-dw-hdmi" },
+ 	{}
