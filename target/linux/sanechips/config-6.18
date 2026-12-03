@@ -525,3 +525,23 @@ CONFIG_ZSTD_COMMON=y
 CONFIG_ZSTD_COMPRESS=y
 CONFIG_ZSTD_DECOMPRESS=y
 CONFIG_ZX279128S_ETH=y
+# GM630 kernel configuration additions
+# Append to target/linux/sanechips/config-6.18 (or use as a
+# CONFIG_TARGET_KERNEL_PARTSIZE fragment).
+
+# Parallel NAND: Denali controller
+CONFIG_MTD_RAW_NAND=y
+CONFIG_MTD_NAND_CORE=y
+CONFIG_MTD_NAND_DENALI=y
+CONFIG_MTD_NAND_DENALI_DT=y
+
+# USB 2.0 host controller @ 0x09000000
+CONFIG_USB_DWC2=y
+CONFIG_USB_DWC2_HOST=y
+
+# needed by the ZTE denali patch (system controller lookup)
+CONFIG_MFD_SYSCON=y
+CONFIG_REGMAP_MMIO=y
+
+# userland helpers for validating the flash layout
+CONFIG_MTD_CMDLINE_PARTS=y

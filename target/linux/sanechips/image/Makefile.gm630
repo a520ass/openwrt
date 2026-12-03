@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# ZTE ZXHN GM630 (ZX279128S, 256 MiB parallel NAND) image definition.
+#
+# The production image is a 32 MiB kernel-slot blob:
+#   0x000 gen B header (0x1E0 bytes)  ->  built by pack_gm630.py
+#   0x1E0 uImage                       ->  this Makefile's kernel
+#   ...   0xFF padding to 0x1C5BAB0
+#
+# For initramfs-only smoke testing, flash the uImage alone to kernel1
+# and boot with `bootm`.
+
+define Device/zte_zxhn-gm630
+  DEVICE_VENDOR := ZTE
+  DEVICE_MODEL := ZXHN GM630
+  DEVICE_DTS := zx279128s-zte-gm630
+  DEVICE_DTS_DIR := $(TOPDIR)/target/linux/sanechips/dts
+  KERNEL_SIZE := 32768k
+  KERNEL_INITRAMFS := kernel-bin | append-dtb | uImage-ramboot
+  KERNEL := kernel-bin | append-dtb | uImage none
+  DEVICE_PACKAGES := \
+	kmod-usb-dwc2 kmod-usb2 kmod-usb-storage kmod-usb-ledtrig-usbport \
+	kmod-fs-ext4 kmod-fs-vfat kmod-nls-cp437 kmod-nls-iso8859-1 kmod-nls-utf8 \
+	kmod-mtd-rw mtd-utils nand-utils usbutils block-mount \
+	kmod-nft-offload libustream-mbedtls \
+	luci luci-proto-ppp luci-app-ttyd ttyd luci-theme-bootstrap
+  IMAGES := sysupgrade.bin
+  IMAGE/sysupgrade.bin := append-kernel | append-rootfs | pad-rootfs | append-metadata
+endef
+TARGET_DEVICES += zte_zxhn-gm630
