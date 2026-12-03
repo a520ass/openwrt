@@ -57,4 +57,6 @@ define Device/zte_zxhn-h3600
 endef
 TARGET_DEVICES += zte_zxhn-h3600
 
+include $(TOPDIR)/target/linux/sanechips/image/Makefile.f6600p
+
 $(eval $(call BuildImage))
