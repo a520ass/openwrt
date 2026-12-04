@@ -61,4 +61,6 @@ include $(TOPDIR)/target/linux/sanechips/image/Makefile.f6600p
 
 include $(TOPDIR)/target/linux/sanechips/image/Makefile.gm630
 
+include $(TOPDIR)/target/linux/sanechips/image/Makefile.f673av9a
+
 $(eval $(call BuildImage))

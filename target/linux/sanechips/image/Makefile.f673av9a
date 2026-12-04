@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# ZTE F673AV9A (ZX279128S, 256 MiB SPI NAND, GPON ONT, MTK WiFi) image
+# definition, included from target/linux/sanechips/image/Makefile.
+#
+# The stock U-Boot (2013.04) loads a JFFS2 file '0uImage' from the kernel
+# slot at 0x1a00000 and boots it with `bootm 0x44000000`.
+#
+# For initramfs-only smoke testing, load the .uImage over tftp:
+#   tftp 0x44000000 openwrt-...-initramfs.uImage
+#   bootm 0x44000000
+# The ramboot uImage relocates the kernel to 0x48008000 to stay clear of
+# U-Boot's Ethernet buffers at 0x41000000/0x41800000.
+
+define Device/zte_f673av9a
+  DEVICE_VENDOR := ZTE
+  DEVICE_MODEL := F673AV9A
+  DEVICE_DTS := zx279128s-zte-f673av9a
+  DEVICE_DTS_DIR := $(TOPDIR)/target/linux/sanechips/dts
+  KERNEL_LOADADDR := 0x40008000
+  KERNEL_ENTRY := 0x40008000
+  KERNEL_SIZE := 32768k
+
+  # Production: plain uImage; write to the first kernel slot (0x1a00000).
+  KERNEL := kernel-bin | append-dtb | uImage none
+
+  # Smoke test: ramboot uImage (kernel relocated to 0x48008000).
+  KERNEL_INITRAMFS := kernel-bin | append-dtb | uImage-ramboot
+  KERNEL_INITRAMFS_SUFFIX := .uImage
+
+  # firmware partition is 32 MiB; rootfs/overlay live in the image.
+  IMAGE_SIZE := 204800k
+  PAGESIZE := 2048
+  BLOCKSIZE := 128k
+
+  DEVICE_PACKAGES := \
+	kmod-usb3 kmod-usb-dwc3 kmod-usb-dwc3-generic-plat \
+	kmod-usb-storage kmod-usb-ledtrig-usbport \
+	kmod-fs-ext4 kmod-fs-vfat kmod-nls-cp437 kmod-nls-iso8859-1 kmod-nls-utf8 \
+	kmod-mtd-rw nand-utils usbutils block-mount \
+	kmod-nft-offload libustream-mbedtls \
+	luci luci-proto-ppp luci-app-ttyd ttyd luci-theme-bootstrap
+  IMAGES := sysupgrade.tar
+  IMAGE/sysupgrade.tar := sysupgrade-tar | append-metadata
+endef
+TARGET_DEVICES += zte_f673av9a
