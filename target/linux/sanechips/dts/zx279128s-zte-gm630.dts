@@ -10,7 +10,7 @@
  *              nand_data @ 0x00d80000 (len 0x07c00000)
  *              denali_reg @ 0x00d00000 (len 0x00080000)
  *              IRQ: GIC_SPI 20 (nand), GIC_SPI 33 (dma)
- *   USB      : DWC2 @ 0x09000000 (IRQ GIC_SPI 34/36/44/48, host only)
+ *   USB      : DWC2 @ 0x09000000 (IRQ GIC_SPI 48, host only)
  *              DWC3 @ 0x09100000 (IRQ GIC_SPI 50/59, host only)
  *   UART     : 0x94404000, 115200 8N1
  *
@@ -203,15 +203,12 @@
 		compatible = "zte,zx279127-dwc2", "snps,dwc2";
 		reg = <0x09000000 0x10000>;
 		/*
-		 * Stock GM630 DT lists GIC_SPI 34/36/44/48. The two independent
-		 * ZX279128S ports (Zlion-Y/e2631-mainline-zx279128s and the
-		 * F670L recon DT) both use 44 as the single dwc2 IRQ, and
-		 * mainline dwc2 only takes index 0, so 44 goes first.
+		 * Stock GM630 serial log: "dwc2 9000000.usb: irq 48".
+		 * Mainline dwc2 calls platform_get_irq(pdev, 0), so the real
+		 * controller IRQ (SPI 48) must be index 0. The other stock
+		 * interrupts are dropped: SPI 36 is also used by GMAC.
 		 */
-		interrupts = <GIC_SPI 44 IRQ_TYPE_LEVEL_HIGH>,
-			     <GIC_SPI 34 IRQ_TYPE_LEVEL_HIGH>,
-			     <GIC_SPI 36 IRQ_TYPE_LEVEL_HIGH>,
-			     <GIC_SPI 48 IRQ_TYPE_LEVEL_HIGH>;
+		interrupts = <GIC_SPI 48 IRQ_TYPE_LEVEL_HIGH>;
 		dr_mode = "host";
 		status = "okay";
 	};
