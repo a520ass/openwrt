@@ -21,7 +21,7 @@ endef
 
 # 480 字节 ZTE gen-B 头；紧凑输出，不填充到 32M
 define Build/zte-genb
-	python3 $(TOPDIR)/scripts/zte_kernel_image.py build $@ -o $@.new --no-pad --quiet
+	python3 $(TOPDIR)/tools/zte_kernel_image.py build $@ -o $@.new --no-pad --quiet
 	mv $@.new $@
 endef
 
