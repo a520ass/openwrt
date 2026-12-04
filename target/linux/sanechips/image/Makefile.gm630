@@ -19,21 +19,40 @@ define Build/uImage-ramboot-40008000
 	mv $@.new $@
 endef
 
+# 480 字节 ZTE gen-B 头；紧凑输出，不填充到 32M
+define Build/zte-genb
+	python3 $(TOPDIR)/scripts/zte_kernel_image.py build $@ -o $@.new --no-pad --quiet
+	mv $@.new $@
+endef
+
 define Device/zte_zxhn-gm630
   DEVICE_VENDOR := ZTE
   DEVICE_MODEL := ZXHN GM630
   DEVICE_DTS := zx279128s-zte-gm630
   DEVICE_DTS_DIR := $(TOPDIR)/target/linux/sanechips/dts
+  KERNEL_LOADADDR := 0x40008000
+  KERNEL_ENTRY := 0x40008000
   KERNEL_SIZE := 32768k
+
+  # 量产：带 ZTE 头的 kernel，直接写 kernel1 (0x2200000)
+  KERNEL := kernel-bin | append-dtb | uImage none | zte-genb
+
+  # 冒烟：裸 uImage，tftp + bootm 0x44000000
   KERNEL_INITRAMFS := kernel-bin | append-dtb | uImage-ramboot-40008000
-  KERNEL := kernel-bin | append-dtb | uImage none
+  KERNEL_INITRAMFS_SUFFIX := .uImage
+
+  # rootfs 分区 90 MiB，只用来卡 check-size 上限
+  IMAGE_SIZE := 92160k
+  PAGESIZE := 2048
+  BLOCKSIZE := 128k
+
   DEVICE_PACKAGES := \
 	kmod-usb-dwc2 kmod-usb2 kmod-usb-storage kmod-usb-ledtrig-usbport \
 	kmod-fs-ext4 kmod-fs-vfat kmod-nls-cp437 kmod-nls-iso8859-1 kmod-nls-utf8 \
 	kmod-mtd-rw nand-utils usbutils block-mount \
 	kmod-nft-offload libustream-mbedtls \
 	luci luci-proto-ppp luci-app-ttyd ttyd luci-theme-bootstrap
-  IMAGES := sysupgrade.bin
-  IMAGE/sysupgrade.bin := append-kernel | append-rootfs | pad-rootfs | append-metadata
+    IMAGES := sysupgrade.tar
+    IMAGE/sysupgrade.tar := sysupgrade-tar | append-metadata
 endef
 TARGET_DEVICES += zte_zxhn-gm630
