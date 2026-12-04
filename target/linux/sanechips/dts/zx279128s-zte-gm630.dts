@@ -162,7 +162,6 @@
 					read-only;
 				};
 
-				/* free 30 MiB region -> persistent overlay */
 				partition@6000000 {
 					label = "osgi";
 					reg = <0x06000000 0x01e00000>;
@@ -173,8 +172,9 @@
 					reg = <0x07e00000 0x01e00000>;
 				};
 
+				/* 原为 plugin_data 90 MiB */
 				partition@9c00000 {
-					label = "plugin_data";
+					label = "rootfs";
 					reg = <0x09c00000 0x05a00000>;
 				};
 
