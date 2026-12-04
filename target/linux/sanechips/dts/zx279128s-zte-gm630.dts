@@ -117,7 +117,7 @@
 
 				/* active boot slot (BootImageNum=0) */
 				partition@2200000 {
-					label = "kernel";
+					label = "kernel1";
 					reg = <0x02200000 0x02000000>;
 				};
 
@@ -171,13 +171,11 @@
 				partition@7e00000 {
 					label = "osgi1";
 					reg = <0x07e00000 0x01e00000>;
-					read-only;
 				};
 
 				partition@9c00000 {
 					label = "plugin_data";
 					reg = <0x09c00000 0x05a00000>;
-					read-only;
 				};
 
 				partition@ff60000 {
