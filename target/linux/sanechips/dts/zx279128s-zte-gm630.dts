@@ -72,11 +72,18 @@
 		clock-output-names = "nand_ecc_clk";
 	};
 
+};
+
+/* ------------------------------------------------------------------ */
+/* NAND - must live under /soc so it inherits interrupt-parent = <&gic> */
+/* ------------------------------------------------------------------ */
+&{/soc} {
 	nand: nand@d80000 {
 		compatible = "zxic,zx-denali-nand", "denali,denali-nand-dt";
 		reg = <0x00d00000 0x00080000>,	/* denali_reg */
 		      <0x00d80000 0x07c00000>;	/* nand_data */
 		reg-names = "denali_reg", "nand_data";
+		/* Stock GM630 DTB: SPI 20 (nand) + SPI 33 (dma); mainline takes index 0. */
 		interrupts = <GIC_SPI 20 IRQ_TYPE_LEVEL_HIGH>,
 			     <GIC_SPI 33 IRQ_TYPE_LEVEL_HIGH>;
 		clocks = <&nand_wclk>, <&nand_xclk>, <&nand_ecc_clk>;
