@@ -112,7 +112,7 @@
 				partition@200000 {
 					label = "kernel0";
 					reg = <0x00200000 0x02000000>;
-					read-only;
+					
 				};
 
 				/* active boot slot (BootImageNum=0) */
