@@ -215,6 +215,29 @@
 };
 
 /* ------------------------------------------------------------------ */
+/* Reboot - the dtsi topcrm is a CLK_OF_DECLARE clock provider, which is
+ * marked OF_POPULATED before of_platform_populate() runs, so its "reboot"
+ * child is never turned into a platform device. Add a separate syscon
+ * simple-mfd at the same registers (as F6600P/GM630 do) so syscon-reboot
+ * can probe and register a restart handler.
+ * ------------------------------------------------------------------ */
+&{/soc} {
+	crm1: syscon@94000000 {
+		compatible = "syscon", "simple-mfd";
+		reg = <0x94000000 0x1000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		reboot {
+			compatible = "syscon-reboot";
+			offset = <0x44>;
+			mask = <0x1>;
+			value = <0x1>;
+		};
+	};
+};
+
+/* ------------------------------------------------------------------ */
 /* Ethernet (4x integrated GbE PHY, same as F6600P)                   */
 /* ------------------------------------------------------------------ */
 &gmac {
