@@ -40,14 +40,24 @@
 
 struct zx_reset_line {
 	u16 reg;
-	u8 bit;
+	u32 mask;
 };
 
 static const struct zx_reset_line zx279128s_top_resets[] = {
-	[ZX279128S_RESET_USB_B9]  = { 0x4c, 9 },
-	[ZX279128S_RESET_USB_B10] = { 0x4c, 10 },
-	[ZX279128S_RESET_USB_B11] = { 0x4c, 11 },
-	[ZX279128S_RESET_USB_B14] = { 0x4c, 14 },
+	[ZX279128S_RESET_USB_B9]  = { 0x4c, BIT(9) },
+	[ZX279128S_RESET_USB_B10] = { 0x4c, BIT(10) },
+	[ZX279128S_RESET_USB_B11] = { 0x4c, BIT(11) },
+	[ZX279128S_RESET_USB_B14] = { 0x4c, BIT(14) },
+	/*
+	 * Single-shot release of all four USB reset lines.  The vendor BSP
+	 * writes TOP_CRM+0x4c = 0x3cfff (bits 0..17) right before probing
+	 * dwc2, and the stock DTB carries no clocks/resets properties for
+	 * the DWC2 node at all.  Mainline dwc2 fetches exactly ONE reset
+	 * control ("dwc2"), so a DWC2-only node cannot deassert B9/B10/B11/
+	 * B14 individually -- expose the vendor's all-at-once sequence as
+	 * one reset line instead.
+	 */
+	[ZX279128S_RESET_USB]     = { 0x4c, BIT(9) | BIT(10) | BIT(11) | BIT(14) },
 };
 
 struct zx_reset_data {
@@ -74,7 +84,7 @@ static int zx_reset_assert(struct reset_controller_dev *rcdev, unsigned long id)
 	line = &zx279128s_top_resets[id];
 	spin_lock_irqsave(&data->lock, flags);
 	val = readl(data->base + line->reg);
-	val &= ~BIT(line->bit);
+	val &= ~line->mask;
 	writel(val, data->base + line->reg);
 	spin_unlock_irqrestore(&data->lock, flags);
 	return 0;
@@ -93,7 +103,7 @@ static int zx_reset_deassert(struct reset_controller_dev *rcdev, unsigned long i
 	line = &zx279128s_top_resets[id];
 	spin_lock_irqsave(&data->lock, flags);
 	val = readl(data->base + line->reg);
-	val |= BIT(line->bit);
+	val |= line->mask;
 	writel(val, data->base + line->reg);
 	spin_unlock_irqrestore(&data->lock, flags);
 	return 0;
@@ -110,7 +120,7 @@ static int zx_reset_status(struct reset_controller_dev *rcdev, unsigned long id)
 
 	line = &zx279128s_top_resets[id];
 	val = readl(data->base + line->reg);
-	return !(val & BIT(line->bit));
+	return !(val & line->mask);
 }
 
 static const struct reset_control_ops zx_reset_ops = {

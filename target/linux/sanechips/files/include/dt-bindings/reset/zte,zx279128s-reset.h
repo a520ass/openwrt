@@ -14,7 +14,9 @@
 #define ZX279128S_RESET_USB_B10		1
 #define ZX279128S_RESET_USB_B11		2
 #define ZX279128S_RESET_USB_B14		3
-#define ZX279128S_RESET_COUNT		4
+/* All four USB reset lines released at once (vendor BSP dwc2 sequence) */
+#define ZX279128S_RESET_USB		4
+#define ZX279128S_RESET_COUNT		5
 
 /*
  * Top CRM 2 logical reset lines.

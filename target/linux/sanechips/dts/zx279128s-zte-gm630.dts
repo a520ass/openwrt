@@ -210,22 +210,26 @@
 		 */
 		interrupts = <GIC_SPI 48 IRQ_TYPE_LEVEL_HIGH>;
 		/*
-		 * Stock GM630 BSP enables the topcrm USB clocks and deasserts
-		 * the USB reset lines before probing dwc2 (serial log:
-		 *   ZX_VA_TOP_CRM+0x4C=0x3cfff, TOP_CRM_BASE+0x08=0x1ff7ffff).
-		 * Mainline snps,dwc2 treats clocks and resets as OPTIONAL: the
-		 * driver probes, but with no consumer enabling the clock or
-		 * deasserting the reset the controller stays clock-gated / in
-		 * reset and the front-panel port never enumerates.  DWC3 works
-		 * only because its generic-plat glue drives the same topcrm
-		 * lines.  Give DWC2 its own consumer handles so it no longer
-		 * depends on DWC3 being probed first.
+		 * The stock GM630 BSP releases all four USB reset lines in one
+		 * write (TOP_CRM+0x4c = 0x3cfff, bits 9/10/11/14) right before
+		 * probing dwc2, and the stock DTB gives the DWC2 node no
+		 * clocks/resets properties at all.  Mainline snps,dwc2 fetches
+		 * exactly one reset control ("dwc2") and at most two clocks
+		 * ("otg"/"utmi"), so:
+		 *   - resets: use ZX279128S_RESET_USB, a single topcrm line that
+		 *     deasserts B9+B10+B11+B14 together (see clk-zx279128s.c) --
+		 *     with only B11 released the core stays in reset and probe
+		 *     fails with "Bad value for GSNPSID: 0x00000000";
+		 *   - clocks: "otg" = usb_ref (60 MHz core/PHY reference),
+		 *     "utmi" = usb_aclk (bus clock); both are enabled by the
+		 *     driver in dwc2_lowlevel_hw_enable().
 		 */
-		clocks = <&topcrm ZX279128S_TOP_USB_ACLK>;
-		clock-names = "otg";
-		resets = <&topcrm ZX279128S_RESET_USB_B11>;
+		clocks = <&topcrm ZX279128S_TOP_USB_REF>,
+			 <&topcrm ZX279128S_TOP_USB_ACLK>;
+		clock-names = "otg", "utmi";
+		resets = <&topcrm ZX279128S_RESET_USB>;
 		reset-names = "dwc2";
-        dr_mode = "host";
+		dr_mode = "host";
 		status = "okay";
 	};
 };
