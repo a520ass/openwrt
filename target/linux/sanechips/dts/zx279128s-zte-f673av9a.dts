@@ -125,19 +125,19 @@
 
 			/* U-Boot active kernel1 slot -> OpenWrt firmware */
 			partition@1a00000 {
-				label = "kernel0";
+				label = "kernel1";
 				reg = <0x1a00000 0x02000000>;
 			};
 
-			/* kernel2 slot, kept stock */
+			
 			partition@3a00000 {
-				label = "kernel1";
+				label = "kernel2";
 				reg = <0x3a00000 0x02000000>;
 				
 			};
 
 			partition@5a00000 {
-				label = "osgi1";
+				label = "rootfs";
 				reg = <0x5a00000 0x03200000>;
 				
 			};
