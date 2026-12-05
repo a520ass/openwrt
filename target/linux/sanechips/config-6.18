@@ -537,7 +537,7 @@ CONFIG_MTD_NAND_DENALI=y
 CONFIG_MTD_NAND_DENALI_DT=y
 
 # USB 2.0 host controller @ 0x09000000
-CONFIG_USB_DWC2=y
+CONFIG_USB_DWC2=m
 CONFIG_USB_DWC2_HOST=y
 
 # needed by the ZTE denali patch (system controller lookup)
