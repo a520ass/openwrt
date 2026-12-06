@@ -144,7 +144,8 @@
 					read-only;
 				};
 
-				partition@5800000 {
+				/* stock wlan data / calibration partition */
+				wlan_part: partition@5800000 {
 					label = "wlan";
 					reg = <0x05800000 0x00400000>;
 					read-only;
@@ -254,6 +255,16 @@
 			mask = <0x1>;
 			value = <0x1>;
 		};
+
+		/* PCIe PHY for the onboard MT7603EN (2.4G) + MT7613AEN (5G).
+		 * pcie-zx279128s.c calls devm_phy_get(dev, "pcie") and probe
+		 * fails outright if this is missing -- without it no amount of
+		 * "status = okay" on pcie0 will bring up the WiFi cards. */
+		crm1_pcie0_phy: phy@0 {
+			compatible = "zte,zx279128s-pcie-phy";
+			reg = <0>;
+			#phy-cells = <0>;
+		};
 	};
 };
 
@@ -328,9 +339,28 @@
 	status = "disabled";
 };
 
-/* No MT7916 on the GM630: keep both PCIe hosts off. */
+/*
+ * WiFi: 2.4 GHz = MT7603EN (14c3:7603), 5 GHz = MT7613AEN.
+ *
+ * MT7613 is a 7663 die and enumerates on PCI as 14c3:7663, so mt7615e
+ * matches it with is_mt7663() and must be paired with the 7663 AP
+ * firmware (kmod-mt7663-firmware-ap), not kmod-mt7615-firmware. NO PCI-ID
+ * patch is needed -- the hardware never reports 0x7613 on the bus.
+ *
+ * Both radios are expected behind pcie0. The PHY is mandatory here (see
+ * crm1_pcie0_phy above); pcie1 stays disabled until a real lspci run shows
+ * a second populated root port.
+ *
+ * Calibration: stock keeps files under /etc/Wireless/RT2860AP/, which
+ * mt76 cannot read. If a radio comes up but will not transmit, dump the
+ * wlan partition to locate the blob and add
+ *   mediatek,mtd-eeprom = <&wlan_part 0x0>;
+ * to the matching wifi child node.
+ */
 &pcie0 {
-	status = "disabled";
+	phys = <&crm1_pcie0_phy>;
+	phy-names = "pcie";
+	status = "okay";
 };
 
 &pcie1 {

@@ -46,7 +46,15 @@ define Device/zte_zxhn-gm630
   PAGESIZE := 2048
   BLOCKSIZE := 128k
 
+  # WiFi: 2.4 GHz = MT7603EN (14c3:7603), 5 GHz = MT7613AEN.
+  # MT7613 is a 7663 die: on the PCI bus it enumerates as 14c3:7663 and
+  # takes mt7615e's is_mt7663() path, so NO PCI-ID patch is needed. It does
+  # need the 7663 AP firmware (kmod-mt7663-firmware-ap), not the 7615 one:
+  #   14c3:7603 -> kmod-mt7603
+  #   14c3:7663 -> kmod-mt7615e + kmod-mt7663-firmware-ap
   DEVICE_PACKAGES := \
+	kmod-mt7603 kmod-mt7615e kmod-mt7663-firmware-ap \
+	wpad-basic-mbedtls wireless-regdb \
 	kmod-usb-dwc2 kmod-usb3 kmod-usb-dwc3 kmod-usb-dwc3-generic-plat \
 	kmod-usb-storage kmod-usb-ledtrig-usbport \
 	kmod-fs-ext4 kmod-fs-vfat kmod-nls-cp437 kmod-nls-iso8859-1 kmod-nls-utf8 \
