@@ -14,6 +14,7 @@
 #include <linux/bitfield.h>
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
+#include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
@@ -374,8 +375,49 @@ static void __init zx279128s_topcrm_init(struct device_node *np)
 	 * DWC3 @9100000 see a fully-powered, out-of-reset USB block regardless
 	 * of probe order. Both writes are idempotent.
 	 */
+	/*
+	 * Release the USB reset lines.  The stock 4.1.25 BSP does this in
+	 * dwc2_driver_probe() for cputype==3 (ZX279128S) with a staged,
+	 * delayed sequence on TOP_CRM+0x08 -- NOT a single write:
+	 *
+	 *   CRM[0x08] |= BIT(16);
+	 *   CRM[0x08] |= BIT(20);      udelay();
+	 *   CRM[0x08] |= BIT(22);
+	 *   CRM[0x08] |= BIT(21);      udelay();
+	 *   CRM[0x08] |= BIT(23)|BIT(24); udelay();
+	 *
+	 * Those bits gate the USB2.0 UTMI PHY reference clock / PLL (the
+	 * stock clk driver calls them lb_usb20_utmi_refclk and
+	 * lb_usb20_ahb_hclk).  The delays let the PHY PLL settle between
+	 * stages.  Writing the final value in one shot left the PHY
+	 * unstable: high-speed devices passed the chirp handshake but
+	 * dropped the link mid-enumeration ("Not connected" +
+	 * "attempt power cycle" in a loop).  Reproduce the staged
+	 * sequence verbatim, with a 1 ms settle between stages, so dwc2
+	 * sees a fully-powered, stable UTMI PHY at probe time.
+	 */
 	writel(0x3cfff, base + 0x4c);
-	writel(0x1ff7ffff, base + 0x08);
+
+	{
+		u32 v = readl(base + 0x08);
+		v |= BIT(16);
+		writel(v, base + 0x08);
+		v |= BIT(20);
+		writel(v, base + 0x08);
+		udelay(1000);
+		v |= BIT(22);
+		writel(v, base + 0x08);
+		v |= BIT(21);
+		writel(v, base + 0x08);
+		udelay(1000);
+		v |= BIT(23) | BIT(24);
+		writel(v, base + 0x08);
+		udelay(1000);
+		/* Also drive the remaining module gates the BSP leaves on. */
+		v |= 0x1ff7ffff & ~0x01ff0000;
+		writel(v, base + 0x08);
+	}
+
 	pr_info("zx279128s-topcrm: USB force-on: "
 		"0x08=%08x 0x48=%08x 0x4c=%08x\n",
 		readl(base + 0x08), readl(base + 0x48), readl(base + 0x4c));
