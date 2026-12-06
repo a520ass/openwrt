@@ -314,7 +314,13 @@
 	};
 };
 
+/*
+ * Put the ZTE compatible first so the "zteuart" OF earlycon (registered by
+ * patch 001b) can be picked up from stdout-path when earlycon has no explicit
+ * address.  The periphid (0x0008c011) still binds the normal console driver.
+ */
 &serial0 {
+	compatible = "zte,ZX279127-uart", "arm,pl011", "arm,primecell";
 	status = "okay";
 };
 
