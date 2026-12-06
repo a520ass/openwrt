@@ -211,25 +211,21 @@
 		 */
 		interrupts = <GIC_SPI 48 IRQ_TYPE_LEVEL_HIGH>;
 		/*
-		 * The stock GM630 BSP releases all four USB reset lines in one
-		 * write (TOP_CRM+0x4c = 0x3cfff, bits 9/10/11/14) right before
-		 * probing dwc2, and the stock DTB gives the DWC2 node no
-		 * clocks/resets properties at all.  Mainline snps,dwc2 fetches
-		 * exactly one reset control ("dwc2") and at most two clocks
-		 * ("otg"/"utmi"), so:
-		 *   - resets: use ZX279128S_RESET_USB, a single topcrm line that
-		 *     deasserts B9+B10+B11+B14 together (see clk-zx279128s.c) --
-		 *     with only B11 released the core stays in reset and probe
-		 *     fails with "Bad value for GSNPSID: 0x00000000";
-		 *   - clocks: "otg" = usb_ref (60 MHz core/PHY reference),
-		 *     "utmi" = usb_aclk (bus clock); both are enabled by the
-		 *     driver in dwc2_lowlevel_hw_enable().
+		 * The stock DTB gives the DWC2 node NO clocks/resets at all: the
+		 * USB2 block is clocked by the CRM global-enable write (TOP_CRM
+		 * +0x08 = 0x1ff7ffff) and its resets released by TOP_CRM+0x4c =
+		 * 0x3cfff. clk-zx279128s.c reproduces both writes verbatim at
+		 * probe time, before dwc2 probes.
+		 *
+		 * Do NOT bind "otg"/"utmi" to the topcrm USB gates here. Those
+		 * gates (usb_ref/usb_aclk) belong to the USB 3.0 DWC3 block, and
+		 * usb_ref is m20 = 20 MHz -- while the DWC2 UTMI PHY needs a
+		 * 60 MHz reference. Driving the DWC2 core off the wrong 20 MHz
+		 * clock let high-speed devices pass the handshake but drop the
+		 * link mid-enumeration, producing the endless "Not connected" +
+		 * "attempt power cycle" loop. Leave the clocks to the vendor
+		 * global-enable sequence, exactly like the stock firmware.
 		 */
-		clocks = <&topcrm ZX279128S_TOP_USB_REF>,
-			 <&topcrm ZX279128S_TOP_USB_ACLK>;
-		clock-names = "otg", "utmi";
-		resets = <&topcrm ZX279128S_RESET_USB>;
-		reset-names = "dwc2";
 		dr_mode = "host";
 		status = "okay";
 	};
