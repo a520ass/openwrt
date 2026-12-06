@@ -261,6 +261,13 @@
 			reg = <0>;
 			#phy-cells = <0>;
 		};
+
+		/* The 5 GHz radio sits behind pcie1 (stock: 0000:01:00.0). */
+		crm1_pcie1_phy: phy@1 {
+			compatible = "zte,zx279128s-pcie-phy";
+			reg = <1>;
+			#phy-cells = <0>;
+		};
 	};
 };
 
@@ -360,7 +367,9 @@
 };
 
 &pcie1 {
-	status = "disabled";
+	phys = <&crm1_pcie1_phy>;
+	phy-names = "pcie";
+	status = "okay";
 };
 
 /*
