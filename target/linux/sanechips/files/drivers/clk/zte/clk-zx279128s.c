@@ -362,6 +362,23 @@ static void __init zx279128s_topcrm_init(struct device_node *np)
 
 	if (zx_top_reset_init(np, base))
 		pr_err("%pOF: failed to register the resets\n", np);
+
+	/*
+	 * The vendor 4.1.25 BSP releases the USB reset lines and enables the
+	 * top-level USB clock gates with two unconditional writes right before
+	 * it probes dwc2 (stock serial log):
+	 *   ZX_VA_TOP_CRM+0x4c = 0x3cfff      (deassert USB reset bits)
+	 *   TOP_CRM_BASE+0x08  = 0x1ff7ffff   (enable module clock gates)
+	 * Mainline clock/reset consumers drive 0x48/0x4c but never touch 0x08.
+	 * Reproduce the vendor sequence once here so both DWC2 @9000000 and
+	 * DWC3 @9100000 see a fully-powered, out-of-reset USB block regardless
+	 * of probe order. Both writes are idempotent.
+	 */
+	writel(0x3cfff, base + 0x4c);
+	writel(0x1ff7ffff, base + 0x08);
+	pr_info("zx279128s-topcrm: USB force-on: "
+		"0x08=%08x 0x48=%08x 0x4c=%08x\n",
+		readl(base + 0x08), readl(base + 0x48), readl(base + 0x4c));
 	return;
 
 err:
