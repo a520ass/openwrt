@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * ZTE ZX279128S / ZX279127 watchdog driver (kernel-fed).
+ * ZTE ZX279128S / ZX279127 watchdog driver (kernel-fed, all CPUs).
+ *
+ * NOTE: the watchdog registers at 0x800620 are banked per CPU (PPI 14,
+ * CPU_MASK_SIMPLE(2)).  Feeding from a single timer only services the CPU
+ * that timer happens to run on, leaving the other cores' banks to expire
+ * and hard-reset the SoC.  This driver feeds every online CPU via
+ * on_each_cpu(), so no bank is left unattended.
  *
  * Problem this solves
  * -------------------
@@ -38,6 +44,7 @@
 #include <linux/slab.h>
 #include <linux/timer.h>
 #include <linux/jiffies.h>
+#include <linux/smp.h>
 
 /* Register offsets within the 0x20-byte watchdog block */
 #define ZX_WDT_LOAD		0x00
@@ -66,10 +73,21 @@ struct zx_wdt {
 	unsigned int		heartbeat;
 };
 
-static void zx_wdt_feed(struct timer_list *t)
+/* Arguments passed to the per-CPU feed callback. */
+struct zx_wdt_feed_arg {
+	void __iomem		*base;
+	unsigned long		load;
+};
+
+/*
+ * Run on EVERY online CPU.  The watchdog registers are banked, so writing
+ * the same virtual address from a different CPU accesses that CPU's own
+ * copy of the registers.
+ */
+static void zx_wdt_feed_cpu(void *info)
 {
-	struct zx_wdt *wdt = container_of(t, struct zx_wdt, feed_timer);
-	void __iomem *b = wdt->base;
+	struct zx_wdt_feed_arg *arg = info;
+	void __iomem *b = arg->base;
 
 	/* Unlock (ZTE sequence) */
 	writel(ZX_WDT_UNLOCK1, b + ZX_WDT_LOCK);
@@ -79,9 +97,18 @@ static void zx_wdt_feed(struct timer_list *t)
 	writel(1, b + ZX_WDT_INTCLR);
 	writel(1, b + ZX_WDT_STATUS);
 	/* Reload timeout: stock formula = clock * (heartbeat / 2) */
-	writel(wdt->load, b + ZX_WDT_LOAD);
+	writel(arg->load, b + ZX_WDT_LOAD);
 	/* Re-enable: reset-on-expiry + watchdog enable */
 	writel(9, b + ZX_WDT_CTRL);
+}
+
+static void zx_wdt_feed(struct timer_list *t)
+{
+	struct zx_wdt *wdt = container_of(t, struct zx_wdt, feed_timer);
+	struct zx_wdt_feed_arg arg = { .base = wdt->base, .load = wdt->load };
+
+	/* Service every online CPU's bank, not just the timer's own CPU. */
+	on_each_cpu(zx_wdt_feed_cpu, &arg, 1);
 
 	mod_timer(&wdt->feed_timer, jiffies + HZ * ZX_WDT_FEED_INTERVAL_SEC);
 }
@@ -118,9 +145,18 @@ static int zx_wdt_probe(struct platform_device *pdev)
 		wdt->load = ZX_WDT_RATE_FALLBACK * (ZX_WDT_HEARTBEAT_DEFAULT / 2);
 
 	timer_setup(&wdt->feed_timer, zx_wdt_feed, 0);
-	/* Arm immediately with our timeout so any U-Boot timeout is superseded. */
-	zx_wdt_feed(&wdt->feed_timer);
 	platform_set_drvdata(pdev, wdt);
+
+	/* Arm every CPU immediately so any U-Boot timeout is superseded. */
+	{
+		struct zx_wdt_feed_arg arg = {
+			.base = wdt->base,
+			.load = wdt->load,
+		};
+		on_each_cpu(zx_wdt_feed_cpu, &arg, 1);
+		mod_timer(&wdt->feed_timer,
+			  jiffies + HZ * ZX_WDT_FEED_INTERVAL_SEC);
+	}
 
 	dev_info(&pdev->dev,
 		 "ZX279128S watchdog: load=0x%lx (rate=%lu heartbeat=%u), feed every %ds\n",
