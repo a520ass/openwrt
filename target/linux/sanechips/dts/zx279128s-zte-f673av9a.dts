@@ -116,10 +116,20 @@
 				read-only;
 			};
 
-			wlan_part: partition@a00000 {
-				label = "wlan";
-				reg = <0x0a00000 0x0400000>;
-				/* writable: 05-wlan-caldata stores raw EEPROM at 0x300000 */
+			/* stock wlan partition split so JFFS2 can never erase the
+			 * raw EEPROM: 31 erase blocks (3.875 MiB) of JFFS2 followed
+			 * by a dedicated 1-block (128 KiB) calibration partition. */
+			wlan_fs_part: partition@a00000 {
+				label = "wlan-fs";
+				reg = <0x0a00000 0x03e0000>;
+				/* writable: stock JFFS2 holds MT7603E.bin + MT7613E_EEPROM.bin */
+			};
+
+			wlan_cal_part: partition@de0000 {
+				label = "wlan-cal";
+				reg = <0x0de0000 0x0020000>;
+				/* writable: 05-wlan-caldata stores raw EEPROM here at
+				 * 0x0 (2.4G, 512B) and 0x200 (5G, 1536B) */
 			};
 
 			partition@e00000 {
@@ -327,7 +337,7 @@
 /* Calibration: stock keeps per-radio files in the jffs2 "wlan" (mtd4)  */
 /* partition, which mt76 cannot read directly. If a radio associates   */
 /* but will not transmit, dump mtd4 and add                            */
-/*   mediatek,mtd-eeprom = <&wlan_part 0x0>;                            */
+/*   mediatek,mtd-eeprom = <&wlan_cal_part 0x0>;                        */
 /* to the matching wifi child node with the correct offset.            */
 /* ------------------------------------------------------------------ */
 /* WiFi reset: stock firmware drives global WiFi reset on GPIO 52
@@ -342,13 +352,13 @@
 	status = "okay";
 
 	/* MT7603EN 2.4 GHz: each unit's own calibration is copied at first
-	 * boot by 05-wlan-caldata from the stock JFFS2 "wlan" partition into
-	 * the raw area at 0x300000 of that same partition. mt76 reads it via
+	 * boot by 05-wlan-caldata from the stock JFFS2 "wlan-fs" partition into
+	 * the dedicated "wlan-cal" partition at offset 0x0. mt76 reads it via
 	 * mediatek,mtd-eeprom -> per-device data AND per-device MAC. */
 	wifi@0,0 {
 		compatible = "mediatek,mt76";
 		reg = <0x0000 0 0 0 0>;
-		mediatek,mtd-eeprom = <&wlan_part 0x300000>;
+		mediatek,mtd-eeprom = <&wlan_cal_part 0x0>;
 	};
 };
 
@@ -358,13 +368,13 @@
 	status = "okay";
 
 	/* MT7613AEN / MT7663 5 GHz: per-unit calibration copied at first boot
-	 * from stock JFFS2 "wlan" into raw area 0x300200. Fixes both
+	 * from stock JFFS2 "wlan-fs" into "wlan-cal" at offset 0x200. Fixes both
 	 * "Invalid MAC address" and TX power, without hardcoding any unit's
 	 * data in this DTS. */
 	wifi@0,0 {
 		compatible = "mediatek,mt76";
 		reg = <0x0000 0 0 0 0>;
-		mediatek,mtd-eeprom = <&wlan_part 0x300200>;
+		mediatek,mtd-eeprom = <&wlan_cal_part 0x200>;
 	};
 };
 
