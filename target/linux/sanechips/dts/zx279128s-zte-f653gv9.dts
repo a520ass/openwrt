@@ -324,3 +324,17 @@
 &pcie1 {
 	status = "disabled";
 };
+
+
+/* ------------------------------------------------------------------ */
+/* Watchdog: stock U-Boot arms the Cortex-A9 TWD watchdog before the
+ * kernel starts (see patch 002). The stock kernel feeds it from a timer
+ * in wdt_zx.c; mainline had no driver, so it expired after a random
+ * minutes-to-hours interval and hard-reset the board with no message.
+ * Enable the zx279128s-wdt driver so the watchdog is kept fed; the kernel
+ * still gets reset if it genuinely hangs (fail-safe preserved).          */
+/* ------------------------------------------------------------------ */
+&watchdog {
+	status = "okay";
+	heartbeat = <8>;
+};
