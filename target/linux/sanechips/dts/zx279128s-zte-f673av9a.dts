@@ -132,35 +132,29 @@
 				reg = <0x1600000 0x0400000>;
 			};
 
-			/* U-Boot active kernel1 slot -> OpenWrt firmware */
 			partition@1a00000 {
-				label = "firmware";
+				label = "kernel1";
 				reg = <0x1a00000 0x02000000>;
 			};
 
-			/* kernel2 slot, kept stock / read-only */
 			partition@3a00000 {
-				label = "firmware1";
+				label = "kernel2";
 				reg = <0x3a00000 0x02000000>;
-				read-only;
 			};
 
 			partition@5a00000 {
-				label = "osgi1";
+				label = "rootfs";
 				reg = <0x5a00000 0x03200000>;
-				read-only;
 			};
 
 			partition@8c00000 {
 				label = "osgi2";
 				reg = <0x8c00000 0x03200000>;
-				read-only;
 			};
 
 			partition@be00000 {
 				label = "plugin_data";
 				reg = <0xbe00000 0x04100000>;
-				read-only;
 			};
 		};
 	};
