@@ -4,6 +4,8 @@
 # mediatek,mtd-eeprom (mt7615/mt7603 do NOT support request_firmware for
 # EEPROM). Runs at START=05, before /sbin/kmodloader (in boot, START=10)
 # loads the mt76 modules. Idempotent: only runs when the raw area is empty.
+# Board-gated: only zte,zxhn-gm630 and zte,f673av9a have this dual-band
+# MT7603 + MT7613/7663 card with calibration in the JFFS2 "wlan" partition.
 
 START=05
 
@@ -21,7 +23,21 @@ MAGIC_5G=6376
 
 wlan_caldata() {
 	local mtd dir=/tmp/wlan-caldata m24=$dir/MT7603E.bin m5g=$dir/MT7613E_EEPROM.bin
-	local got24 got5g
+	local got24 got5g board
+
+	# Gate by machine: this migration is ONLY valid for boards whose stock
+	# JFFS2 "wlan" partition holds MT7603E.bin + MT7613E_EEPROM.bin and
+	# whose DTS uses mediatek,mtd-eeprom (GM630 / F673AV9A). Running it on
+	# F653GV9 (no WiFi) or H3600/F6600P (MT7915 + firmware caldata, and
+	# UBI/jffs2 layouts) would mount/write the wrong partition. Bail out.
+	. /lib/functions.sh
+	board=$(board_name)
+	case "$board" in
+	zte,zxhn-gm630|zte,f673av9a) ;;
+	*)
+		return 0
+		;;
+	esac
 
 	. /lib/functions/system.sh
 	mtd=$(find_mtd_chardev wlan)
