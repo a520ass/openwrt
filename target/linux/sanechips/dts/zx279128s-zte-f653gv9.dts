@@ -46,7 +46,16 @@
 
 / {
 	model = "ZTE F653GV9";
-	compatible = "zte,f653gv9", "zte,zx279127";
+	/*
+	 * The trailing "zte,zx279128s" is REQUIRED: the only DT_MACHINE_START
+	 * in arch/arm/mach-zte/zx279128s.c matches .dt_compat = "zte,zx279128s".
+	 * Without it the kernel panics with "unrecognized/unsupported device
+	 * tree compatible list". "zte,zx279127" is kept as a board identity
+	 * only -- no machine desc or of_machine_is_compatible() uses it.
+	 * SoC nodes (gmac/dwc3/dwc2/pcie-phy/...) bind via their own node-level
+	 * compatibles inherited from zx279128s.dtsi, not via this list.
+	 */
+	compatible = "zte,f653gv9", "zte,zx279127", "zte,zx279128s";
 
 	aliases {
 		ethernet0 = &gmac;
