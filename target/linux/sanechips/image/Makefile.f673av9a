@@ -12,6 +12,25 @@
 # The ramboot uImage relocates the kernel to 0x48008000 to stay clear of
 # U-Boot's Ethernet buffers at 0x41000000/0x41800000.
 
+# 按 F673AV9a 原厂 kernel 槽的真实结构封装，一步到位：
+#
+#   +0x00000  ZTE 头 0x140
+#   +0x00140  0x00 填充（原厂 130,752 字节全 0x00，不是 0xFF）
+#   +0x20000  JFFS2 卷，卷里就一个文件 "0uImage"
+#
+# 关键点：原厂槽里没有裸 uImage。实测 0x140 处是 0x00 而不是 uImage magic，
+# U-Boot 是从 JFFS2 里按文件名取 0uImage 的（原厂区开头就是
+# DIRENT pino=1 ino=2 ver=0 type=8 name="0uImage"）。所以这里不能"把 uImage
+# 贴到某个偏移"，得自己造一个 JFFS2 卷 —— 这就是脚本 pack 子命令做的事。
+#
+# 头的字段布局与两项 CRC 都是拿 work/f673.bin 逐字节验过的，见脚本开头的说明。
+# $(1) 是填充到的槽大小，默认 32 MiB。
+define Build/zte-f673av9a-hdr
+	python3 $(TOPDIR)/tools/zte_f673av9a_kernel_image.py \
+		pack $@ -o $@.new --pad-to $(if $(1),$(1),32M) --quiet
+	mv $@.new $@
+endef
+
 define Device/zte_f673av9a
   DEVICE_VENDOR := ZTE
   DEVICE_MODEL := F673AV9A
@@ -22,9 +41,10 @@ define Device/zte_f673av9a
   KERNEL_SIZE := 32768k
 
   # Production: plain uImage; write to the first kernel slot (0x1a00000).
-  KERNEL := kernel-bin | append-dtb | uImage none
+  KERNEL := kernel-bin | append-dtb | uImage none | \
+	check-size $$(KERNEL_SIZE) | zte-f673av9a-hdr
 
-  # Smoke test: ramboot uImage (kernel relocated to 0x48008000).
+  # Smoke test: ramboot uImage
   KERNEL_INITRAMFS := kernel-bin | append-dtb | uImage-ramboot
   KERNEL_INITRAMFS_SUFFIX := .uImage
 
