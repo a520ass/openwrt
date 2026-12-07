@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-zte_f673_kernel_image.py — 按 ZTE F673AV9a 原厂格式处理 OpenWrt 内核镜像
+zte_f673av9a_kernel_image.py — 按 ZTE F673AV9a 原厂格式处理 OpenWrt 内核镜像
                             产出可直接写入 kernel1 / kernel2 槽的镜像
 
 为什么需要这一步
@@ -69,20 +69,62 @@ F673AV9a（ZX279128S，512 MiB RAM，256 MiB SPI NAND）的 kernel 槽不是裸 
 用法
 ====
     # 看原厂 dump 的头（拿 f673.bin 当基准）
-    python3 zte_f673_kernel_image.py dump work/f673.bin
+    python3 zte_f673av9a_kernel_image.py dump work/f673.bin
 
     # 裸放：套头，uImage 紧跟 0x140，填充到 32 MiB 槽
-    python3 zte_f673_kernel_image.py build \\
+    python3 zte_f673av9a_kernel_image.py build \\
         bin/targets/sanechips/*/*-initramfs.uImage -o f673-kernel1.bin
 
     # 复刻原厂：payload（jffs2 卷）放在 0x20000，中间填 0x00
-    python3 zte_f673_kernel_image.py build f673-rootfs.jffs2 \\
+    python3 zte_f673av9a_kernel_image.py build f673-rootfs.jffs2 \\
         --payload-at 0x20000 --fill 00 -o f673-kernel1.bin
 
+    # 复刻原厂：内核 → 改名 0uImage → 自造 JFFS2 → 套头（推荐）
+    python3 zte_f673av9a_kernel_image.py pack kernel.uImage -o f673-kernel1.bin
+
+    # 按实际大小：卷不补，只按 128k 对齐
+    python3 zte_f673av9a_kernel_image.py pack kernel.uImage \\
+        --jffs2-pad 0 -o f673-kernel1.bin
+
     # 校验、抽取、导出模板
-    python3 zte_f673_kernel_image.py verify f673-kernel1.bin
-    python3 zte_f673_kernel_image.py extract f673-kernel1.bin -o kernel.uImage
-    python3 zte_f673_kernel_image.py template work/f673.bin -o f673-hdr.bin
+    python3 zte_f673av9a_kernel_image.py verify f673-kernel1.bin
+    python3 zte_f673av9a_kernel_image.py extract f673-kernel1.bin -o kernel.uImage
+    python3 zte_f673av9a_kernel_image.py template work/f673.bin -o f673-hdr.bin
+
+pack 与 build 的分工
+====================
+build 只是"把现成的 payload 摆到某个偏移再套头"，它不造文件系统；pack 是
+"内核改名 0uImage → 自己造 JFFS2 卷 → 套 ZTE 头"。这个差别不是风格问题：
+原厂 kernel 槽里根本没有裸 uImage，U-Boot 是按文件名从 JFFS2 里取 0uImage
+的，所以只有 pack 的产物能走正常引导路径，build 的裸放产物只能 tftp 后
+手动 bootm 冒烟。
+
+pack 的两种尺寸模式
+==================
+卷的长度由 --jffs2-pad 决定，两种模式只差这一个参数：
+
+  按原厂（默认）   --jffs2-pad 0x1A80000
+                    JFFS2 卷补到 26.50 MiB（212 × 128 KiB 擦除块），节点
+                    之后全是 0xFF 擦除态。于是
+                        k_size  = 0x20000 - 0x140 + 0x1A80000 = 0x1A9FEC0
+                        f_total = align16(0x140 + k_size)      = 0x1AA0000
+                    与 work/f673.bin 的 kernel1 头逐字段相同（这两个字段是
+                    原厂 CRC 逐字节验证成立的）。U-Boot 参数改不了、要靠
+                    头里的尺寸去 nand read 时，用这个。
+
+  按实际大小       --jffs2-pad 0
+                    JFFS2 卷只保留真实节点，再按 --align（默认 128k）向上
+                    对齐，最多补不满一个擦除块。k_size / f_total 随内核大小
+                    变化，与 flash 里的实际内容一致，也不浪费尾部几十 MB。
+                    代价是头里这两个字段与原厂不同。卷体超过 26.50 MiB 时，
+                    只有这个模式能过（默认模式会直接报错退出）。注意这只
+                    改卷长，输出文件仍会被 --pad-to 补到 32M；要连文件长
+                    度也按实际，再加 --no-pad。
+
+--pad-to 是另一层，与 k_size 无关：它把整个输出文件补到槽大小（默认 32M，
+F673 的 kernel1 / kernel2 槽都是 32 MiB），尾部铺 0xFF；--no-pad 关掉后
+文件就只有 k_off + k_size 那么长，适合 tftp 传输。JFFS2 的 0x1A80000 和
+槽的 32M 是两个独立尺寸，不要混为一谈。
 
 刷写（U-Boot 里，kernel1 为例）
 ==============================
@@ -98,14 +140,13 @@ F673AV9a（ZX279128S，512 MiB RAM，256 MiB SPI NAND）的 kernel 槽不是裸 
 ==================
 target/linux/sanechips/image/Makefile.f673 里：
 
-    define Build/zte-f673-hdr
-        python3 $(TOPDIR)/target/linux/sanechips/image/zte_f673_kernel_image.py \\
-            build $@ -o $@.new --no-pad \\
-            --total-follow-f_total --quiet
+    define Build/zte-f673av9a-hdr
+        python3 $(TOPDIR)/tools/zte_f673av9a_kernel_image.py \\
+            pack $@ -o $@.new --quiet
         mv $@.new $@
     endef
 
-    KERNEL := kernel-bin | append-dtb | uImage none | zte-f673-hdr
+    KERNEL := kernel-bin | append-dtb | uImage none | zte-f673av9a-hdr
 
 零依赖：只用标准库，Python 3.6+。
 """
@@ -983,7 +1024,7 @@ def cmd_template(args):
 
 def main(argv):
     ap = argparse.ArgumentParser(
-        prog='zte_f673_kernel_image.py',
+        prog='zte_f673av9a_kernel_image.py',
         description='按 ZTE F673AV9a 原厂格式处理 OpenWrt 内核镜像',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog='示例：\n'
@@ -1091,3 +1132,4 @@ if __name__ == '__main__':
         sys.exit(0)
     except KeyboardInterrupt:
         sys.exit(130)
+#（注：内容由AI生成）
