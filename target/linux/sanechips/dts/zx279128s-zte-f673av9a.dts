@@ -13,12 +13,21 @@
  *              NOTE: unlike the GM630, the stock DTB leaves the parallel
  *              Denali controller (nand@00d80000) DISABLED and uses spifc.
  *   UART     : 0x94404000, 115200 8N1 (zte,ZX279127-uart)
- *   USB      : DWC2 @ 0x09000000 (IRQ GIC_SPI 48, host only)
+ *   USB      : DWC2 @ 0x09000000 (IRQ GIC_SPI 44, host only)
  *              DWC3 @ 0x09100000 (snps,dwc3 IRQ GIC_SPI 50, host only)
  *   Ethernet : 4x integrated GbE PHY via gmac@92000000 + mdio
  *              (same path as the GM630, which works on mainline).
  *              The GPON pon/sw/gephy blocks are not used by OpenWrt.
  *   WiFi     : MTK card on PCIe (U-Boot toggles it via GPIO 65/66).
+ *              2.4G = MT7603EN, 5G = MT7613AEN/MT7663 (Rtmp*Task/5G
+ *              threads seen in the stock firmware). Both behind PCIe.
+ *
+ * USB2 IRQ note: the stock DTB lists SPI 34/36/44/48 and the vendor 4.1
+ *   driver picks by cputype (1->34, 2->36, 3->44, 4->48). This SoC is
+ *   ZX279128S cputype=3 (cpuid 0x27912810), so the DWC2 port IRQ is
+ *   SPI 44 -- confirmed on the GM630 (same SoC) by reversing the stock
+ *   vmlinux. Mainline dwc2 always takes index 0, so SPI 44 must be the
+ *   first/only interrupt here.
  *
  * U-Boot boot cmdline:
  *   console=ttyAMA0,115200n8 root=/dev/mtdblock12 ro rootfstype=jffs2 mem=512M
@@ -107,7 +116,7 @@
 				read-only;
 			};
 
-			partition@a00000 {
+			wlan_part: partition@a00000 {
 				label = "wlan";
 				reg = <0x0a00000 0x0400000>;
 				read-only;
@@ -125,32 +134,33 @@
 
 			/* U-Boot active kernel1 slot -> OpenWrt firmware */
 			partition@1a00000 {
-				label = "kernel1";
+				label = "firmware";
 				reg = <0x1a00000 0x02000000>;
 			};
 
-			
+			/* kernel2 slot, kept stock / read-only */
 			partition@3a00000 {
-				label = "kernel2";
+				label = "firmware1";
 				reg = <0x3a00000 0x02000000>;
-				
+				read-only;
 			};
 
 			partition@5a00000 {
-				label = "rootfs";
+				label = "osgi1";
 				reg = <0x5a00000 0x03200000>;
-				
+				read-only;
 			};
 
 			partition@8c00000 {
 				label = "osgi2";
 				reg = <0x8c00000 0x03200000>;
+				read-only;
 			};
 
 			partition@be00000 {
 				label = "plugin_data";
 				reg = <0xbe00000 0x04100000>;
-				
+				read-only;
 			};
 		};
 	};
@@ -165,17 +175,30 @@
 	status = "okay";
 };
 
-/* USB 2.0 DWC2 @ 0x09000000 */
+/* USB 2.0 DWC2 @ 0x09000000 -- the port the front panel exposes.
+ * IRQ SPI 44 (cputype=3) validated on the GM630; SPI 48 was the wrong
+ * line (cputype=4 / ZX279127) and caused endless "Not connected". */
 &{/soc} {
 	usb2: usb@9000000 {
 		compatible = "zte,zx279127-dwc2", "snps,dwc2";
 		reg = <0x09000000 0x10000>;
 		/*
-		 * Stock DTB lists GIC_SPI 34/36/44/48. Mainline dwc2 calls
-		 * platform_get_irq(pdev, 0), so the controller IRQ (SPI 48)
-		 * must be index 0. SPI 36 is also used by other blocks.
+		 * Stock DWC2 node lists four interrupts (SPI 34/36/44/48) and the
+		 * vendor 4.1 driver picks one by cputype via
+		 * platform_get_irq(pdev, index):
+		 *   cputype 1 -> index 0 (SPI 34), 2 -> index 1 (SPI 36),
+		 *   3 -> index 2 (SPI 44), 4 -> index 3 (SPI 48).
+		 * This is ZX279128S cputype==3 -> SPI 44. Mainline dwc2 always
+		 * takes index 0, so SPI 44 must be the first (only) interrupt;
+		 * otherwise CONNDET arrives on an unhandled line, port_connect_status
+		 * never tracks the hardware and every enumeration fails "Not connected".
+		 *
+		 * No clocks/resets here on purpose: the USB2 block is clocked and
+		 * reset by the TOP_CRM global-enable sequence reproduced verbatim
+		 * in clk-zx279128s.c (shared by GM630 and F673AV9A). Do NOT bind
+		 * "otg"/"utmi" to the DWC3-only 20 MHz USB gates.
 		 */
-		interrupts = <GIC_SPI 48 IRQ_TYPE_LEVEL_HIGH>;
+		interrupts = <GIC_SPI 44 IRQ_TYPE_LEVEL_HIGH>;
 		dr_mode = "host";
 		status = "okay";
 	};
@@ -201,10 +224,33 @@
 			mask = <0x1>;
 			value = <0x1>;
 		};
+
+		/* PCIe PHY for the onboard MT7603EN (2.4G) + MT7613AEN (5G).
+		 * pcie-zx279128s.c calls devm_phy_get(dev, "pcie") and probe
+		 * fails outright if this is missing -- without it no amount of
+		 * "status = okay" on pcie0/pcie1 will bring up the WiFi cards. */
+		crm1_pcie0_phy: phy@0 {
+			compatible = "zte,zx279128s-pcie-phy";
+			reg = <0>;
+			#phy-cells = <0>;
+		};
+
+		/* The 5 GHz radio sits behind pcie1 (stock: 0000:01:00.0). */
+		crm1_pcie1_phy: phy@1 {
+			compatible = "zte,zx279128s-pcie-phy";
+			reg = <1>;
+			#phy-cells = <0>;
+		};
 	};
 };
 
+/*
+ * Put the ZTE compatible first so the "zteuart" OF earlycon can be picked
+ * up from stdout-path (same as the GM630). The periphid still binds the
+ * normal pl011 console driver.
+ */
 &serial0 {
+	compatible = "zte,ZX279127-uart", "arm,pl011", "arm,primecell";
 	status = "okay";
 };
 
@@ -218,8 +264,8 @@
 /* which OpenWrt does not use; instead the SoC dtsi provides gmac and   */
 /* gmac_port0-3, and the mainline zx279128s-gmac driver binds them.     */
 /* GM630 (same SoC, same original DTB ethernet layout) is proven to     */
-/* bring up all 4 ports this way. Note usb fix moved DWC2 IRQ to SPI48, */
-/* freeing SPI36 for gmac, so there is no IRQ conflict.                 */
+/* bring up all 4 ports this way. USB2 DWC2 uses SPI44 (cputype=3), so  */
+/* SPI36/SPI38 stay free for gmac -- no IRQ conflict.                   */
 /* ------------------------------------------------------------------ */
 &gmac {
 	interrupts = <GIC_SPI 36 IRQ_TYPE_LEVEL_HIGH>,
@@ -275,12 +321,29 @@
 	};
 };
 
-/* No PCIe WiFi bring-up yet (MTK card reset GPIO not confirmed). */
-
+/* ------------------------------------------------------------------ */
+/* WiFi: 2.4 GHz = MT7603EN (behind pcie0), 5 GHz = MT7613AEN/MT7663    */
+/* (behind pcie1). The stock firmware runs both RtmpCmdQTask (2.4G) and */
+/* RtmpCmdQTask5G, confirming a dual-band MTK PCIe card.                */
+/* MT7613 is a 7663 die (PCI 14c3:7663) and is driven by mt7615e with    */
+/* is_mt7663() + kmod-mt7663-firmware-ap; no PCI-ID patch needed.       */
+/* The PCIe PHY above is MANDATORY -- devm_phy_get(dev, "pcie") fails   */
+/* probe outright without it.                                          */
+/*                                                                     */
+/* Calibration: stock keeps per-radio files in the jffs2 "wlan" (mtd4)  */
+/* partition, which mt76 cannot read directly. If a radio associates   */
+/* but will not transmit, dump mtd4 and add                            */
+/*   mediatek,mtd-eeprom = <&wlan_part 0x0>;                            */
+/* to the matching wifi child node with the correct offset.            */
+/* ------------------------------------------------------------------ */
 &pcie0 {
-	status = "disabled";
+	phys = <&crm1_pcie0_phy>;
+	phy-names = "pcie";
+	status = "okay";
 };
 
 &pcie1 {
-	status = "disabled";
+	phys = <&crm1_pcie1_phy>;
+	phy-names = "pcie";
+	status = "okay";
 };
