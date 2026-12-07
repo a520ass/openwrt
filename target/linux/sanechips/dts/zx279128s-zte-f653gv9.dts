@@ -1,0 +1,323 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * ZTE F653GV9 (ZX279127, 256 MiB SPI NAND, GPON ONT, NO WiFi)
+ *
+ * Same hardware layout / DTB as the F673AV9A, except:
+ *   - SoC is ZX279127 (NOT ZX279128S) -> cputype=4
+ *   - no onboard MTK WiFi card -> PCIe kept disabled
+ *
+ * Hardware facts extracted from the stock kernel DTB (appended DTB of
+ * 0uImage, 7855 B) and the U-Boot serial log:
+ *
+ *   SoC      : ZX279127@A9 1 GHz, cputype=4
+ *   RAM      : 512 MiB @ 0x40000000
+ *   NAND     : Micron MT29F2G01ABAGDWB SPI-NAND 256 MiB (id 0x2c 0x24,
+ *              oob 40 B, page 2048 B, erase 128 KiB) on the SPI flash
+ *              controller (spifc) @ 0x94406000.
+ *              NOTE: unlike the GM630, the stock DTB leaves the parallel
+ *              Denali controller (nand@00d80000) DISABLED and uses spifc.
+ *   UART     : 0x94404000, 115200 8N1 (zte,ZX279127-uart)
+ *   USB      : DWC2 @ 0x09000000 (IRQ GIC_SPI 48, host only)
+ *              DWC3 @ 0x09100000 (snps,dwc3 IRQ GIC_SPI 50, host only)
+ *   Ethernet : 4x integrated GbE PHY via gmac@92000000 + mdio
+ *              (same path as the GM630, which works on mainline).
+ *              The GPON pon/sw/gephy blocks are not used by OpenWrt.
+ *   WiFi     : NONE -- unlike the F673AV9A there is no MTK PCIe card.
+ *
+ * USB2 IRQ note: the stock DTB lists SPI 34/36/44/48 and the vendor 4.1
+ *   driver picks by cputype (1->34, 2->36, 3->44, 4->48). This SoC is
+ *   ZX279127 cputype=4, so the DWC2 port IRQ is SPI 48 (the value the
+ *   stock DTB already uses). Only the ZX279128S (cputype=3, e.g. GM630 /
+ *   F673AV9A) needs SPI 44 -- do NOT copy that here. Mainline dwc2 takes
+ *   index 0, so SPI 48 must be the first/only interrupt.
+ *   If USB2 ever shows endless "Not connected", try SPI 44 / 36 / 34.
+ *
+ * U-Boot boot cmdline:
+ *   console=ttyAMA0,115200n8 root=/dev/mtdblock12 ro rootfstype=jffs2 mem=512M
+ *
+ * This DTS follows the H3600 (SPI-NAND) layout, reusing the USB fix and
+ * the syscon-reboot workaround validated on the GM630.
+ */
+
+/dts-v1/;
+
+#include "zte/zx279128s.dtsi"
+#include <dt-bindings/gpio/gpio.h>
+
+/ {
+	model = "ZTE F653GV9";
+	compatible = "zte,f653gv9", "zte,zx279127";
+
+	aliases {
+		ethernet0 = &gmac;
+		serial0 = &serial0;
+		serial1 = &serial1;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x40000000 0x20000000>; /* 512 MiB */
+	};
+};
+
+/* ------------------------------------------------------------------ */
+/* SPI NAND - the F673AV9A boots from SPI-NAND on spifc, not the       */
+/* parallel Denali controller used by the GM630.                       */
+/* ------------------------------------------------------------------ */
+&spifc {
+	status = "okay";
+
+	flash@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		spi-max-frequency = <50000000>;
+		spi-rx-bus-width = <2>;
+		spi-tx-bus-width = <1>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			/*
+			 * Stock layout from `/proc/mtd` (erasesize 0x20000, 256 MiB):
+			 *   mtd1  u-boot         0x0000000..0x0200000
+			 *   mtd2  others         0x0200000..0x0600000
+			 *   mtd3  parameter tags 0x0600000..0x0a00000
+			 *   mtd4  wlan           0x0a00000..0x0e00000
+			 *   mtd5  usercfg        0x0e00000..0x1600000
+			 *   mtd6  middleware     0x1600000..0x1a00000
+			 *   mtd7  kernel1        0x1a00000..0x3a00000
+			 *   mtd8  kernel2        0x3a00000..0x5a00000
+			 *   mtd9  osgi1          0x5a00000..0x8c00000
+			 *   mtd10 osgi2          0x8c00000..0xbe00000
+			 *   mtd11 plugin_data    0xbe00000..0xff00000
+			 *   mtd12 rootfs         JFFS2 embedded in kernel1/kernel2
+			 * Stock rootfs is a JFFS2 image inside the kernel slot, so it
+			 * is not a separate physical region. OpenWrt uses the kernel1
+			 * slot (0x1a00000) as its firmware partition.
+			 */
+			partition@0 {
+				label = "u-boot";
+				reg = <0x0000000 0x0200000>;
+				read-only;
+			};
+
+			partition@200000 {
+				label = "others";
+				reg = <0x0200000 0x0400000>;
+				read-only;
+			};
+
+			partition@600000 {
+				label = "parameter-tags";
+				reg = <0x0600000 0x0400000>;
+				read-only;
+			};
+
+			wlan_part: partition@a00000 {
+				label = "wlan";
+				reg = <0x0a00000 0x0400000>;
+				read-only;
+			};
+
+			partition@e00000 {
+				label = "usercfg";
+				reg = <0x0e00000 0x0800000>;
+			};
+
+			partition@1600000 {
+				label = "middleware";
+				reg = <0x1600000 0x0400000>;
+			};
+
+			/* U-Boot active kernel1 slot -> OpenWrt firmware */
+			partition@1a00000 {
+				label = "firmware";
+				reg = <0x1a00000 0x02000000>;
+			};
+
+			/* kernel2 slot, kept stock / read-only */
+			partition@3a00000 {
+				label = "firmware1";
+				reg = <0x3a00000 0x02000000>;
+				read-only;
+			};
+
+			partition@5a00000 {
+				label = "osgi1";
+				reg = <0x5a00000 0x03200000>;
+				read-only;
+			};
+
+			partition@8c00000 {
+				label = "osgi2";
+				reg = <0x8c00000 0x03200000>;
+				read-only;
+			};
+
+			partition@be00000 {
+				label = "plugin_data";
+				reg = <0xbe00000 0x04100000>;
+				read-only;
+			};
+		};
+	};
+};
+
+/* ------------------------------------------------------------------ */
+/* USB - same DWC2/DWC3 blocks as the GM630; reuse the validated fix.  */
+/* ------------------------------------------------------------------ */
+
+/* USB 3.0 / 2.0 DWC3 @ 0x09100000 */
+&usb {
+	status = "okay";
+};
+
+/* USB 2.0 DWC2 @ 0x09000000 -- the port the front panel exposes.
+ * IRQ SPI 48 is correct for ZX279127 (cputype=4). Do NOT copy the
+ * SPI 44 used by GM630/F673AV9A -- those are ZX279128S cputype=3. */
+&{/soc} {
+	usb2: usb@9000000 {
+		compatible = "zte,zx279127-dwc2", "snps,dwc2";
+		reg = <0x09000000 0x10000>;
+		/*
+		 * Stock DWC2 node lists four interrupts (SPI 34/36/44/48) and the
+		 * vendor 4.1 driver picks one by cputype via
+		 * platform_get_irq(pdev, index):
+		 *   cputype 1 -> index 0 (SPI 34), 2 -> index 1 (SPI 36),
+		 *   3 -> index 2 (SPI 44), 4 -> index 3 (SPI 48).
+		 * This is ZX279127 cputype==4 -> SPI 48 (the stock DTB value).
+		 * Mainline dwc2 always takes index 0, so SPI 48 must be the
+		 * first (only) interrupt; otherwise CONNDET arrives on an
+		 * unhandled line and enumeration fails "Not connected".
+		 * If that happens anyway, try SPI 44 / 36 / 34 in that order.
+		 *
+		 * No clocks/resets here on purpose: the USB2 block is clocked and
+		 * reset by the TOP_CRM global-enable sequence reproduced verbatim
+		 * in clk-zx279128s.c (shared by all ZX27912x boards). Do NOT bind
+		 * "otg"/"utmi" to the DWC3-only 20 MHz USB gates.
+		 */
+		interrupts = <GIC_SPI 48 IRQ_TYPE_LEVEL_HIGH>;
+		dr_mode = "host";
+		status = "okay";
+	};
+};
+
+/* ------------------------------------------------------------------ */
+/* Reboot - the dtsi topcrm is a CLK_OF_DECLARE clock provider, which is
+ * marked OF_POPULATED before of_platform_populate() runs, so its "reboot"
+ * child is never turned into a platform device. Add a separate syscon
+ * simple-mfd at the same registers (as F6600P/GM630 do) so syscon-reboot
+ * can probe and register a restart handler.
+ * ------------------------------------------------------------------ */
+&{/soc} {
+	crm1: syscon@94000000 {
+		compatible = "syscon", "simple-mfd";
+		reg = <0x94000000 0x1000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		reboot {
+			compatible = "syscon-reboot";
+			offset = <0x44>;
+			mask = <0x1>;
+			value = <0x1>;
+		};
+
+		/* No PCIe PHY nodes: the F653GV9 has no onboard WiFi card. */
+	};
+};
+
+/*
+ * Put the ZTE compatible first so the "zteuart" OF earlycon can be picked
+ * up from stdout-path (same as the GM630). The periphid still binds the
+ * normal pl011 console driver.
+ */
+&serial0 {
+	compatible = "zte,ZX279127-uart", "arm,pl011", "arm,primecell";
+	status = "okay";
+};
+
+&serial1 {
+	status = "disabled";
+};
+
+/* ------------------------------------------------------------------ */
+/* Ethernet - 4x integrated GbE PHY via gmac (identical to the GM630).  */
+/* The stock DTB uses pon@92000000 + sw@92300000 + gephy (GPON ONT),    */
+/* which OpenWrt does not use; instead the SoC dtsi provides gmac and   */
+/* gmac_port0-3, and the mainline zx279128s-gmac driver binds them.     */
+/* GM630 (same original DTB ethernet layout) is proven to bring up all */
+/* 4 ports this way. USB2 DWC2 uses SPI48 (cputype=4) here, so SPI36/   */
+/* SPI38 stay free for gmac -- no IRQ conflict.                         */
+/* ------------------------------------------------------------------ */
+&gmac {
+	interrupts = <GIC_SPI 36 IRQ_TYPE_LEVEL_HIGH>,
+		     <GIC_SPI 38 IRQ_TYPE_LEVEL_HIGH>;
+	status = "okay";
+};
+
+&gmac_port0 {
+	label = "wan";
+	phy-handle = <&phy10>;
+	phy-mode = "internal";
+	status = "okay";
+};
+
+&gmac_port1 {
+	label = "lan1";
+	phy-handle = <&phy11>;
+	phy-mode = "internal";
+	status = "okay";
+};
+
+&gmac_port2 {
+	label = "lan2";
+	phy-handle = <&phy12>;
+	phy-mode = "internal";
+	status = "okay";
+};
+
+&gmac_port3 {
+	label = "lan3";
+	phy-handle = <&phy13>;
+	phy-mode = "internal";
+	status = "okay";
+};
+
+&mdio {
+	status = "okay";
+
+	phy10: ethernet-phy@a {
+		reg = <10>;
+	};
+
+	phy11: ethernet-phy@b {
+		reg = <11>;
+	};
+
+	phy12: ethernet-phy@c {
+		reg = <12>;
+	};
+
+	phy13: ethernet-phy@d {
+		reg = <13>;
+	};
+};
+
+/* ------------------------------------------------------------------ */
+/* No WiFi: the F653GV9 has no onboard MTK PCIe card (unlike F673AV9A). */
+/* Keep both root ports disabled; no PCIe PHY nodes are needed.         */
+/* ------------------------------------------------------------------ */
+&pcie0 {
+	status = "disabled";
+};
+
+&pcie1 {
+	status = "disabled";
+};
