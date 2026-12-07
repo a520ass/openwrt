@@ -101,8 +101,8 @@ index 0000000000..d5fc2d276f
 +			clocks = <&topcrm ZX279128S_TOP_A9_PERIPH>;
 +		};
 +
-+		watchdog@800620 {
-+			compatible = "arm,cortex-a9-twd-wdt";
++		watchdog: watchdog@800620 {
++			compatible = "zte,zx279128s-wdt";
 +			reg = <0x00800620 0x20>;
 +			interrupts = <GIC_PPI 14 (GIC_CPU_MASK_SIMPLE(2) | IRQ_TYPE_EDGE_RISING)>;
 +			clocks = <&topcrm ZX279128S_TOP_A9_PERIPH>;
