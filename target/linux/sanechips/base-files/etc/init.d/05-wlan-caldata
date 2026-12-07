@@ -1,20 +1,20 @@
 #!/bin/sh /etc/rc.common
-# Migrate per-device WiFi EEPROM from the stock JFFS2 "wlan" (mtd8) into
-# a raw area at the tail of the SAME partition, so mt76 can read it via
+# Migrate per-device WiFi EEPROM from the stock JFFS2 "wlan-fs" partition
+# into the dedicated "wlan-cal" partition, so mt76 can read it via
 # mediatek,mtd-eeprom (mt7615/mt7603 do NOT support request_firmware for
-# EEPROM). Runs at START=05, before /sbin/kmodloader (in boot, START=10)
-# loads the mt76 modules. Idempotent: only runs when the raw area is empty.
+# EEPROM). Keeping the raw EEPROM in its own erase block means JFFS2 garbage
+# collection can never erase it (the old single-partition layout did).
+# Runs at START=05, before /sbin/kmodloader (in boot, START=10) loads the
+# mt76 modules. Idempotent: only runs when the raw area is empty.
 # Board-gated: only zte,zxhn-gm630 and zte,f673av9a have this dual-band
-# MT7603 + MT7613/7663 card with calibration in the JFFS2 "wlan" partition.
+# MT7603 + MT7613/7663 card with calibration in the JFFS2 "wlan-fs" partition.
 
 START=05
 
-# Raw offsets inside the "wlan" partition (partition is 4 MiB):
-#   JFFS2 live data sits at 0x000000..0x280000 (MT7603E.bin / MT7613E_EEPROM.bin)
-#   raw EEPROM copy   at 0x300000 (2.4G, 512B) and 0x300200 (5G, 1536B)
-# These are past all JFFS2 nodes, so writing them does not disturb the FS.
-RAW_24=0x300000
-RAW_5G=0x300200
+# Raw offsets inside the dedicated "wlan-cal" partition (one 128 KiB block):
+#   2.4G EEPROM at 0x000 (512B), 5G EEPROM at 0x200 (1536B)
+RAW_24=0x0
+RAW_5G=0x200
 SIZE_24=512
 SIZE_5G=1536
 # EEPROM magic: 2.4G starts 03 76 (0x7603), 5G starts 63 76 (0x7663)
@@ -22,11 +22,11 @@ MAGIC_24=0376
 MAGIC_5G=6376
 
 wlan_caldata() {
-	local mtd dir=/tmp/wlan-caldata m24=$dir/MT7603E.bin m5g=$dir/MT7613E_EEPROM.bin
+	local mtd_fs mtd_cal dir=/tmp/wlan-caldata m24=$dir/MT7603E.bin m5g=$dir/MT7613E_EEPROM.bin
 	local got24 got5g board
 
 	# Gate by machine: this migration is ONLY valid for boards whose stock
-	# JFFS2 "wlan" partition holds MT7603E.bin + MT7613E_EEPROM.bin and
+	# JFFS2 "wlan-fs" partition holds MT7603E.bin + MT7613E_EEPROM.bin and
 	# whose DTS uses mediatek,mtd-eeprom (GM630 / F673AV9A). Running it on
 	# F653GV9 (no WiFi) or H3600/F6600P (MT7915 + firmware caldata, and
 	# UBI/jffs2 layouts) would mount/write the wrong partition. Bail out.
@@ -40,24 +40,25 @@ wlan_caldata() {
 	esac
 
 	. /lib/functions/system.sh
-	mtd=$(find_mtd_chardev wlan)
-	[ -n "$mtd" ] || {
-		echo "wlan-caldata: no 'wlan' mtd partition" > /dev/kmsg
+	mtd_fs=$(find_mtd_chardev wlan-fs)
+	mtd_cal=$(find_mtd_chardev wlan-cal)
+	if [ -z "$mtd_fs" ] || [ -z "$mtd_cal" ]; then
+		echo "wlan-caldata: missing wlan-fs/wlan-cal mtd partition" > /dev/kmsg
 		return 0
-	}
+	fi
 
-	# Idempotency: if raw 5G EEPROM already has valid magic, skip.
-	got5g=$(dd if="$mtd" bs=1 skip=$((RAW_5G)) count=2 2>/dev/null | hexdump -v -e '2/1 "%02x"')
-	got24=$(dd if="$mtd" bs=1 skip=$((RAW_24)) count=2 2>/dev/null | hexdump -v -e '2/1 "%02x"')
+	# Idempotency: if both raw EEPROMs already have valid magic, skip.
+	got5g=$(dd if="$mtd_cal" bs=1 skip=$((RAW_5G)) count=2 2>/dev/null | hexdump -v -e '2/1 "%02x"')
+	got24=$(dd if="$mtd_cal" bs=1 skip=$((RAW_24)) count=2 2>/dev/null | hexdump -v -e '2/1 "%02x"')
 	if [ "$got5g" = "$MAGIC_5G" ] && [ "$got24" = "$MAGIC_24" ]; then
 		return 0
 	fi
 
-	# Extract the per-unit files from the stock JFFS2 image.
+	# Extract the per-unit files from the stock JFFS2 image on wlan-fs.
 	mkdir -p "$dir"
 	if ! grep -qs " $dir " /proc/mounts; then
-		mount -t jffs2 "$mtd" "$dir" 2>/dev/null || {
-			echo "wlan-caldata: failed to mount $mtd" > /dev/kmsg
+		mount -t jffs2 "$mtd_fs" "$dir" 2>/dev/null || {
+			echo "wlan-caldata: failed to mount $mtd_fs" > /dev/kmsg
 			return 0
 		}
 	fi
@@ -66,23 +67,24 @@ wlan_caldata() {
 	umount "$dir" 2>/dev/null
 
 	if [ ! -s "$m24" ] || [ ! -s "$m5g" ]; then
-		echo "wlan-caldata: calib files missing in wlan partition" > /dev/kmsg
+		echo "wlan-caldata: calib files missing in wlan-fs partition" > /dev/kmsg
 		rm -rf "$dir"
 		return 0
 	fi
 
-	# NAND: both EEPROMs live in the SAME eraseblock (erase size 0x20000).
-	# Erase that one block ONCE, then write both images in ascending order.
-	# Erasing twice would wipe the first write.
-	flash_erase "$mtd" $((RAW_24)) 1 2>/dev/null
-	nandwrite -p -s $((RAW_24)) "$mtd" "$m24" 2>/dev/null
-	nandwrite -p -s $((RAW_5G)) "$mtd" "$m5g" 2>/dev/null
+	# wlan-cal is a single erase block: erase it once, then write both
+	# EEPROMs at byte offsets inside it. Use dd on the MTD char device
+	# (conv=notrunc, byte seek) so the exact offset is unambiguous — the
+	# previous "nandwrite -s" form was ambiguous (-s can mean input-skip).
+	flash_erase "$mtd_cal" 0 1 2>/dev/null
+	dd if="$m24" of="$mtd_cal" bs=1 seek=$((RAW_24)) conv=notrunc 2>/dev/null
+	dd if="$m5g" of="$mtd_cal" bs=1 seek=$((RAW_5G)) conv=notrunc 2>/dev/null
 
 	# Verify
-	got5g=$(dd if="$mtd" bs=1 skip=$((RAW_5G)) count=2 2>/dev/null | hexdump -v -e '2/1 "%02x"')
-	got24=$(dd if="$mtd" bs=1 skip=$((RAW_24)) count=2 2>/dev/null | hexdump -v -e '2/1 "%02x"')
+	got5g=$(dd if="$mtd_cal" bs=1 skip=$((RAW_5G)) count=2 2>/dev/null | hexdump -v -e '2/1 "%02x"')
+	got24=$(dd if="$mtd_cal" bs=1 skip=$((RAW_24)) count=2 2>/dev/null | hexdump -v -e '2/1 "%02x"')
 	if [ "$got5g" = "$MAGIC_5G" ] && [ "$got24" = "$MAGIC_24" ]; then
-		echo "wlan-caldata: migrated per-unit EEPROM to raw area" > /dev/kmsg
+		echo "wlan-caldata: migrated per-unit EEPROM to wlan-cal" > /dev/kmsg
 	else
 		echo "wlan-caldata: verify FAILED (24=$got24 5g=$got5g)" > /dev/kmsg
 	fi
