@@ -68,7 +68,7 @@ struct zx_wdt {
 
 static void zx_wdt_feed(struct timer_list *t)
 {
-	struct zx_wdt *wdt = from_timer(wdt, t, feed_timer);
+	struct zx_wdt *wdt = container_of(t, struct zx_wdt, feed_timer);
 	void __iomem *b = wdt->base;
 
 	/* Unlock (ZTE sequence) */
@@ -128,14 +128,13 @@ static int zx_wdt_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int zx_wdt_remove(struct platform_device *pdev)
+static void zx_wdt_remove(struct platform_device *pdev)
 {
 	struct zx_wdt *wdt = platform_get_drvdata(pdev);
 
-	del_timer_sync(&wdt->feed_timer);
+	timer_delete_sync(&wdt->feed_timer);
 	if (!IS_ERR(wdt->clk))
 		clk_disable_unprepare(wdt->clk);
-	return 0;
 }
 
 static const struct of_device_id zx_wdt_of_match[] = {
