@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: OpenWrt ZX279128S port
+Subject: [PATCH] watchdog: zte: add ZX279128S kernel-fed watchdog driver
+
+The stock ZTE U-Boot arms the Cortex-A9 TWD watchdog before starting the
+kernel. Without a driver feeding it, the SoC hard-resets after a random
+interval (minutes to ~2 hours) with no kernel message. Add a small driver
+that reproduces the stock wdt_zx.c feed sequence and feeds the watchdog
+from a kernel timer.
+
+The driver source lives in target/linux/sanechips/files/drivers/watchdog/
+and is copied into drivers/watchdog/ by the files/ overlay at build time.
+
+--- a/drivers/watchdog/Makefile
++++ b/drivers/watchdog/Makefile
+@@ -37,6 +37,7 @@
+ # ALPHA Architecture
+ 
+ # ARM Architecture
++obj-y					+= watchdog-zx279128s.o
+ obj-$(CONFIG_ARM_SP805_WATCHDOG) += sp805_wdt.o
+ obj-$(CONFIG_ARM_SBSA_WATCHDOG) += sbsa_gwdt.o
+ obj-$(CONFIG_ARMADA_37XX_WATCHDOG) += armada_37xx_wdt.o
