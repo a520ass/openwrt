@@ -1,0 +1,71 @@
+#!/bin/sh
+#
+# ZTE ZXHN GM630: the MT7613E / MT7603E calibration blobs in the "wlan"
+# partition carry the MediaTek reference MACs (00:0c:43:26:60:00 for 2.4 GHz
+# and 00:0c:43:26:60:40 for 5 GHz), i.e. the same values on every unit, and
+# mt76_eeprom_override() happily accepts them. The real per-unit addresses
+# live in the JFFS2 "paramtag" file of the "parameter" partition, tags
+# 0x0102 (2.4 GHz) and 0x0103 (5 GHz).
+#
+# This runs on the ieee80211 KOBJ_ADD event, i.e. as soon as the phy appears
+# and well before /etc/init.d/wifi creates the netdevs, so the interfaces
+# inherit the corrected perm_addr. Writing macaddress later (or after wifi
+# start) leaves the existing netdevs on the template address.
+
+[ "$ACTION" = add ] || exit 0
+
+. /lib/functions.sh
+. /lib/functions/system.sh
+
+[ "$(board_name)" = zte,zxhn-gm630 ] || exit 0
+
+case "$(cat "/sys${DEVPATH}/device/modalias" 2>/dev/null)" in
+pci:v000014C3d00007603*) off=0x10d ;;	# MT7603EN, 2.4 GHz, tag 0x0102
+pci:v000014C3d00007663*) off=0x119 ;;	# MT7613AEN, 5 GHz, tag 0x0103
+*) exit 0 ;;
+esac
+
+cache=/tmp/paramtag_macs
+dir=/tmp/paramtag_mnt
+mac=
+
+if [ -s $cache ]; then
+	mac=$(awk -v o="$off" '$1 == o { print $2 }' $cache)
+fi
+
+# the two radios probe almost together; the first one to get here fills the
+# cache, the other just reads it
+if [ -z "$mac" ]; then
+	part=$(find_mtd_part parameter)
+	[ -n "$part" ] || exit 1
+
+	mkdir -p $dir
+	for i in 1 2 3; do
+		grep -qs " $dir " /proc/mounts && break
+		mount -t jffs2 -o ro "$part" $dir 2>/dev/null && break
+		sleep 1
+	done
+
+	[ -r $dir/paramtag ] || exit 1
+
+	for o in 0x0f5 0x101 0x10d 0x119; do
+		m=$(hexdump -v -s "$o" -n 6 -e '5/1 "%02x:" 1/1 "%02x"' \
+			$dir/paramtag 2>/dev/null)
+		[ -n "$m" ] && echo "$o $m"
+	done > $cache
+
+	umount $dir 2>/dev/null
+	rmdir $dir 2>/dev/null
+
+	mac=$(awk -v o="$off" '$1 == o { print $2 }' $cache)
+fi
+
+case "$mac" in
+""|00:00:00:00:00:00|ff:ff:ff:ff:ff:ff) exit 1 ;;
+esac
+
+# factory addresses are unicast/global; bit 0 of the first octet must be clear
+[ "$((0x${mac%%:*} & 1))" -eq 0 ] || exit 1
+
+[ -w "/sys${DEVPATH}/macaddress" ] || exit 1
+echo "$mac" > "/sys${DEVPATH}/macaddress"
