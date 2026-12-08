@@ -5,8 +5,14 @@
  * NOTE: the watchdog registers at 0x800620 are banked per CPU (PPI 14,
  * CPU_MASK_SIMPLE(2)).  Feeding from a single timer only services the CPU
  * that timer happens to run on, leaving the other cores' banks to expire
- * and hard-reset the SoC.  This driver feeds every online CPU via
- * on_each_cpu(), so no bank is left unattended.
+ * and hard-reset the SoC.  Every online CPU's bank must be fed.
+ *
+ * The feeding is done from a delayed_work (process context), not from a
+ * timer softirq: on_each_cpu() must not be called from interrupt context
+ * (smp_call_function_many_cond() has WARN_ON_ONCE(!in_task())).  The 2 s
+ * workqueue delay is negligible against the watchdog timeout of minutes
+ * to a couple of hours.  If the kernel genuinely hangs the work stops
+ * running and the watchdog still resets the board.
  *
  * Problem this solves
  * -------------------
@@ -21,12 +27,11 @@
  *
  * This driver reproduces the stock feed sequence (reverse engineered from
  * the vendor vmlinux: hw_watchdog_reset / zx_wdt_probe / bsp_watchdog_conf in
- * drivers/watchdog/wdt_zx.c) and feeds the watchdog from a kernel timer.
+ * drivers/watchdog/wdt_zx.c) and feeds the watchdog from a workqueue.
  * It does NOT expose /dev/watchdog: feeding is automatic and unconditional,
- * matching the vendor behaviour. If the kernel genuinely hangs the timer
- * stops and the watchdog still resets the board, so the fail-safe is kept.
+ * matching the vendor behaviour.
  *
- * Stock feed sequence (base = ioremap of the watchdog@800620 regs):
+ * Stock feed sequence (base = ioremap of watchdog@800620 regs):
  *   base+0x14 = 0x12345678        unlock step 1
  *   base+0x14 = 0x87654321        unlock step 2
  *   base+0x08 = 0                 disable
@@ -42,7 +47,7 @@
 #include <linux/clk.h>
 #include <linux/of.h>
 #include <linux/slab.h>
-#include <linux/timer.h>
+#include <linux/workqueue.h>
 #include <linux/jiffies.h>
 #include <linux/smp.h>
 
@@ -68,7 +73,7 @@
 struct zx_wdt {
 	void __iomem		*base;
 	struct clk		*clk;
-	struct timer_list	feed_timer;
+	struct delayed_work	feed_work;
 	unsigned long		load;
 	unsigned int		heartbeat;
 };
@@ -102,20 +107,27 @@ static void zx_wdt_feed_cpu(void *info)
 	writel(9, b + ZX_WDT_CTRL);
 }
 
-static void zx_wdt_feed(struct timer_list *t)
+/*
+ * Runs in process context (workqueue), so on_each_cpu() is legal here.
+ * Re-arm the work after feeding to keep the watchdog serviced.
+ */
+static void zx_wdt_feed_work(struct work_struct *work)
 {
-	struct zx_wdt *wdt = container_of(t, struct zx_wdt, feed_timer);
+	struct zx_wdt *wdt = container_of(to_delayed_work(work),
+					  struct zx_wdt, feed_work);
 	struct zx_wdt_feed_arg arg = { .base = wdt->base, .load = wdt->load };
 
-	/* Service every online CPU's bank, not just the timer's own CPU. */
+	/* Service every online CPU's bank, not just one CPU. */
 	on_each_cpu(zx_wdt_feed_cpu, &arg, 1);
 
-	mod_timer(&wdt->feed_timer, jiffies + HZ * ZX_WDT_FEED_INTERVAL_SEC);
+	queue_delayed_work(system_wq, &wdt->feed_work,
+			   HZ * ZX_WDT_FEED_INTERVAL_SEC);
 }
 
 static int zx_wdt_probe(struct platform_device *pdev)
 {
 	struct zx_wdt *wdt;
+	struct zx_wdt_feed_arg arg;
 	struct resource *res;
 	unsigned long rate = ZX_WDT_RATE_FALLBACK;
 	int ret;
@@ -144,22 +156,19 @@ static int zx_wdt_probe(struct platform_device *pdev)
 	if (!wdt->load)
 		wdt->load = ZX_WDT_RATE_FALLBACK * (ZX_WDT_HEARTBEAT_DEFAULT / 2);
 
-	timer_setup(&wdt->feed_timer, zx_wdt_feed, 0);
+	INIT_DELAYED_WORK(&wdt->feed_work, zx_wdt_feed_work);
 	platform_set_drvdata(pdev, wdt);
 
-	/* Arm every CPU immediately so any U-Boot timeout is superseded. */
-	{
-		struct zx_wdt_feed_arg arg = {
-			.base = wdt->base,
-			.load = wdt->load,
-		};
-		on_each_cpu(zx_wdt_feed_cpu, &arg, 1);
-		mod_timer(&wdt->feed_timer,
-			  jiffies + HZ * ZX_WDT_FEED_INTERVAL_SEC);
-	}
+	/* Arm every CPU immediately so any U-Boot timeout is superseded.
+	 * probe() runs in process context, so on_each_cpu() is safe here. */
+	arg.base = wdt->base;
+	arg.load = wdt->load;
+	on_each_cpu(zx_wdt_feed_cpu, &arg, 1);
+	queue_delayed_work(system_wq, &wdt->feed_work,
+			   HZ * ZX_WDT_FEED_INTERVAL_SEC);
 
 	dev_info(&pdev->dev,
-		 "ZX279128S watchdog: load=0x%lx (rate=%lu heartbeat=%u), feed every %ds\n",
+		 "ZX279128S watchdog: load=0x%lx (rate=%lu heartbeat=%u), feed every %ds on all CPUs\n",
 		 wdt->load, rate, wdt->heartbeat, ZX_WDT_FEED_INTERVAL_SEC);
 	return 0;
 }
@@ -168,7 +177,7 @@ static void zx_wdt_remove(struct platform_device *pdev)
 {
 	struct zx_wdt *wdt = platform_get_drvdata(pdev);
 
-	timer_delete_sync(&wdt->feed_timer);
+	cancel_delayed_work_sync(&wdt->feed_work);
 	if (!IS_ERR(wdt->clk))
 		clk_disable_unprepare(wdt->clk);
 }
@@ -189,5 +198,5 @@ static struct platform_driver zx_wdt_driver = {
 };
 builtin_platform_driver(zx_wdt_driver);
 
-MODULE_DESCRIPTION("ZTE ZX279128S watchdog (kernel-fed)");
+MODULE_DESCRIPTION("ZTE ZX279128S watchdog (kernel-fed, all CPUs)");
 MODULE_LICENSE("GPL");
