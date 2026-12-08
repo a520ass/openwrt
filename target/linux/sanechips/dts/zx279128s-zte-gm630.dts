@@ -42,10 +42,12 @@
 		 * configfile=zxic_pubconfig.bcb), so saveenv does not stick.
 		 * bootargs-override (CONFIG_CMDLINE_OVERRIDE, patch 901) fully
 		 * replaces the bootloader cmdline -- only for this board.
-		 * Boot the UBI "rootfs" volume on the "ubi_data" MTD partition;
-		 * earlycon is appended from CONFIG_CMDLINE (EXTEND).
+		 * Boot the squashfs "rootfs" UBI volume on "ubi_data": UBI maps
+		 * that volume to /dev/ubiblock0_0 (CONFIG_MTD_ROOTFS_ROOT_DEV is
+		 * not set here, so the root device must be explicit). earlycon
+		 * is appended from CONFIG_CMDLINE (EXTEND).
 		 */
-		bootargs-override = "console=ttyAMA0,115200n8 root=ubi0:rootfs rw rootfstype=ubifs ubi.mtd=ubi_data";
+		bootargs-override = "console=ttyAMA0,115200n8 ubi.mtd=ubi_data ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
 	};
 
 	memory@40000000 {
