@@ -24,6 +24,16 @@ zte,zxhn-f6600p)
 	ucidef_set_led_netdev "wlan5g" "Wi-Fi 5G" "f6600p:green:wlan5g" "phy1-ap0" "link tx rx"
 	ucidef_set_led_usbport "usb" "USB" "f6600p:green:usb" "usb1-port1" "usb2-port1"
 	;;
+zte,zxhn-gm630)
+	# Chassis LAN1..LAN4 -> netdev wan/lan1/lan2/lan3, same 4-port
+	# layout as the F6600P (same SoC, same LED GPIO 56..59).  Verify
+	# against the silkscreen on real hardware and swap the netdev
+	# names here if the ports are ordered differently.
+	ucidef_set_led_netdev "lan1" "LAN1" "gm630:green:lan1" "wan" "link tx rx"
+	ucidef_set_led_netdev "lan2" "LAN2" "gm630:green:lan2" "lan1" "link tx rx"
+	ucidef_set_led_netdev "lan3" "LAN3" "gm630:green:lan3" "lan2" "link tx rx"
+	ucidef_set_led_netdev "lan4" "LAN4" "gm630:green:lan4" "lan3" "link tx rx"
+	;;
 esac
 
 board_config_flush
