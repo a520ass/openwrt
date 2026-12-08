@@ -42,10 +42,10 @@
 		 * configfile=zxic_pubconfig.bcb), so saveenv does not stick.
 		 * bootargs-override (CONFIG_CMDLINE_OVERRIDE, patch 901) fully
 		 * replaces the bootloader cmdline -- only for this board.
-		 * Boot squashfs-free UBI rootfs on the "rootfs" MTD partition;
+		 * Boot the UBI "rootfs" volume on the "ubi_data" MTD partition;
 		 * earlycon is appended from CONFIG_CMDLINE (EXTEND).
 		 */
-		bootargs-override = "console=ttyAMA0,115200n8 root=ubi0:rootfs rw rootfstype=ubifs ubi.mtd=rootfs";
+		bootargs-override = "console=ttyAMA0,115200n8 root=ubi0:rootfs rw rootfstype=ubifs ubi.mtd=ubi_data";
 	};
 
 	memory@40000000 {
@@ -191,9 +191,10 @@
 					reg = <0x07e00000 0x01e00000>;
 				};
 
-				/* 原为 plugin_data 90 MiB */
+				/* 原为 plugin_data 90 MiB; UBI container for OpenWrt
+				 * (volumes: rootfs squashfs + rootfs_data overlay). */
 				partition@9c00000 {
-					label = "rootfs";
+					label = "ubi_data";
 					reg = <0x09c00000 0x05a00000>;
 				};
 
