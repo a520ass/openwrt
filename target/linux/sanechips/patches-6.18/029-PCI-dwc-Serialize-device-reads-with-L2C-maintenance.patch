@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: OpenWrt ZX279128S Port <navid@example.invalid>
+Date: Mon, 8 Dec 2026 17:30:00 +0800
+Subject: [PATCH] PCI: dwc: serialize device reads with L2C maintenance
+
+On ZTE ZX279128S, an outstanding PCIe read racing with an L2C-310
+maintenance/sync operation can deadlock the interconnect.  The generic
+DesignWare host uses pci_generic_config_read(), which bypasses the
+platform outer_io_lock() hook.
+
+Wrap dw_pcie_read() with outer_io_lock()/outer_io_unlock() and route the
+generic config-space accesses through a helper that uses dw_pcie_read().
+When CONFIG_CACHE_L2X0_IO_LOCK is disabled or the board does not set the
+zte,l2c-io-read-lock property, the lock is a no-op.
+
+Signed-off-by: OpenWrt ZX279128S Port <navid@example.invalid>
+---
+--- a/drivers/pci/controller/dwc/pcie-designware.c
++++ b/drivers/pci/controller/dwc/pcie-designware.c
+@@ -21,6 +21,7 @@
+ #include <linux/platform_device.h>
+ #include <linux/sizes.h>
+ #include <linux/types.h>
++#include <asm/outercache.h>
+ 
+ #include "../../pci.h"
+ #include "pcie-designware.h"
+@@ -285,7 +286,7 @@
+ }
+ EXPORT_SYMBOL_GPL(dw_pcie_find_ptm_capability);
+ 
+-int dw_pcie_read(void __iomem *addr, int size, u32 *val)
++static int dw_pcie_raw_read(void __iomem *addr, int size, u32 *val)
+ {
+ 	if (!IS_ALIGNED((uintptr_t)addr, size)) {
+ 		*val = 0;
+@@ -305,6 +306,15 @@
+ 
+ 	return PCIBIOS_SUCCESSFUL;
+ }
++
++int dw_pcie_read(void __iomem *addr, int size, u32 *val)
++{
++	unsigned long flags = outer_io_lock();
++	int ret = dw_pcie_raw_read(addr, size, val);
++
++	outer_io_unlock(flags);
++	return ret;
++}
+ EXPORT_SYMBOL_GPL(dw_pcie_read);
+ 
+ int dw_pcie_write(void __iomem *addr, int size, u32 val)
+--- a/drivers/pci/controller/dwc/pcie-designware-host.c
++++ b/drivers/pci/controller/dwc/pcie-designware-host.c
+@@ -26,6 +26,23 @@
+ static struct pci_ops dw_pcie_ecam_ops;
+ static struct pci_ops dw_child_pcie_ops;
+ 
++/*
++ * Use dw_pcie_read() rather than pci_generic_config_read() so that the
++ * actual device read is serialized against L2C-310 maintenance operations
++ * on platforms that enable CONFIG_CACHE_L2X0_IO_LOCK.
++ */
++static int dw_pcie_locked_config_read(struct pci_bus *bus, unsigned int devfn,
++				      int where, int size, u32 *val)
++{
++	void __iomem *address = bus->ops->map_bus(bus, devfn, where);
++
++	if (!address) {
++		*val = ~0;
++		return PCIBIOS_DEVICE_NOT_FOUND;
++	}
++	return dw_pcie_read(address, size, val);
++}
++
+ #ifdef CONFIG_SMP
+ static void dw_irq_noop(struct irq_data *d) { }
+ #endif
+@@ -767,7 +784,7 @@
+ 	struct dw_pcie_ob_atu_cfg atu = { 0 };
+ 	int ret;
+ 
+-	ret = pci_generic_config_read(bus, devfn, where, size, val);
++	ret = dw_pcie_locked_config_read(bus, devfn, where, size, val);
+ 	if (ret != PCIBIOS_SUCCESSFUL)
+ 		return ret;
+ 
+@@ -847,13 +864,13 @@
+ 
+ static struct pci_ops dw_pcie_ops = {
+ 	.map_bus = dw_pcie_own_conf_map_bus,
+-	.read = pci_generic_config_read,
++	.read = dw_pcie_locked_config_read,
+ 	.write = pci_generic_config_write,
+ };
+ 
+ static struct pci_ops dw_pcie_ecam_ops = {
+ 	.map_bus = dw_pcie_ecam_conf_map_bus,
+-	.read = pci_generic_config_read,
++	.read = dw_pcie_locked_config_read,
+ 	.write = pci_generic_config_write,
+ };
+ 
