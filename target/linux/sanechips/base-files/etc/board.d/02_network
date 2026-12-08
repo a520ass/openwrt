@@ -4,34 +4,70 @@
 . /lib/functions/system.sh
 . /lib/functions/uci-defaults.sh
 
-# Read factory MAC addresses from the JFFS2 "tagparam" partition (/tagparam/paramtag):
-#   D-Link DIR-X1860Z/X3060Z: LAN @ +54 (0x36), WAN @ +66 (0x42)
-#   ZTE ZXHN F6600P:          LAN @ +98 (0x62), WAN @ +110 (0x6e)
+# ZTE keeps the factory MAC table in the JFFS2 file "paramtag" inside the
+# parameter/tagparam MTD partition, not in the calibration blobs. The file is a
+# chain of "TAGH0201" groups; the last group is the active table, one 12-byte
+# TLV per address:
+#   +0 tag (u16 LE)  +2 len (6)  +4 len (6)  +6 MAC (6 bytes)
+# The offsets below point at the MAC itself, i.e. tag offset + 6.
+#
+#   D-Link DIR-X1860Z/X3060Z: LAN @ 0x36,  WAN @ 0x42   (partition "tagparam")
+#   ZTE ZXHN F6600P:          LAN @ 0x62,  WAN @ 0x6e   (partition "tagparam")
+#   ZTE ZXHN GM630:           LAN @ 0xf5,  WAN @ 0x101  (partition "parameter")
+#     tags 0x0100..0x0104 = LAN, WAN, 2.4G, 5G, spare (step 12 bytes)
+#
+# The partitions are flagged read-only in the DTS, so mount them read-only: a
+# read-write jffs2 mount would write cleanmarkers and start GC on the stock
+# parameter blocks, which the vendor flash layout does not expect.
+
+ZTE_PARAMTAG_DIR=/tmp/paramtag_mnt
+
+zte_paramtag_mount() {
+	local names="$1" part name
+
+	grep -qs " $ZTE_PARAMTAG_DIR " /proc/mounts && return 0
+
+	mkdir -p $ZTE_PARAMTAG_DIR
+	for name in $names; do
+		part=$(find_mtd_part "$name")
+		[ -n "$part" ] || continue
+		mount -t jffs2 -o ro "$part" $ZTE_PARAMTAG_DIR 2>/dev/null && return 0
+	done
+
+	rmdir $ZTE_PARAMTAG_DIR 2>/dev/null
+	return 1
+}
+
+zte_paramtag_mac() {
+	local off="$1" mac
+
+	[ -r $ZTE_PARAMTAG_DIR/paramtag ] || return
+	mac=$(hexdump -v -s "$off" -n 6 -e '5/1 "%02x:" 1/1 "%02x"' \
+		$ZTE_PARAMTAG_DIR/paramtag 2>/dev/null)
+
+	case "$mac" in
+	""|00:00:00:00:00:00|ff:ff:ff:ff:ff:ff)
+		return
+		;;
+	esac
+
+	echo "$mac"
+}
+
 zte_setup_macs() {
-	local lan_off="$1" wan_off="$2"
-	local part dir=/tmp/tagparam_mnt lan_mac wan_mac
+	local names="$1" lan_off="$2" wan_off="$3"
+	local lan_mac wan_mac
 
-	part=$(find_mtd_part tagparam)
-	[ -n "$part" ] || return
+	zte_paramtag_mount "$names" || return
 
-	mkdir -p $dir
-	if ! grep -qs " $dir " /proc/mounts; then
-		mount -t jffs2 $part $dir 2>/dev/null || {
-			rmdir $dir 2>/dev/null
-			return
-		}
-	fi
+	lan_mac=$(zte_paramtag_mac "$lan_off")
+	wan_mac=$(zte_paramtag_mac "$wan_off")
 
-	if [ -f "$dir/paramtag" ]; then
-		lan_mac=$(hexdump -v -s "$lan_off" -n 6 -e '5/1 "%02x:" 1/1 "%02x"' "$dir/paramtag" 2>/dev/null)
-		wan_mac=$(hexdump -v -s "$wan_off" -n 6 -e '5/1 "%02x:" 1/1 "%02x"' "$dir/paramtag" 2>/dev/null)
-	fi
+	umount $ZTE_PARAMTAG_DIR 2>/dev/null
+	rmdir $ZTE_PARAMTAG_DIR 2>/dev/null
 
-	umount $dir 2>/dev/null
-	rmdir $dir 2>/dev/null
-
-	[ -n "$lan_mac" ] && [ "$lan_mac" != "ff:ff:ff:ff:ff:ff" ] && ucidef_set_interface_macaddr "lan" "$lan_mac"
-	[ -n "$wan_mac" ] && [ "$wan_mac" != "ff:ff:ff:ff:ff:ff" ] && ucidef_set_interface_macaddr "wan" "$wan_mac"
+	[ -n "$lan_mac" ] && ucidef_set_interface_macaddr "lan" "$lan_mac"
+	[ -n "$wan_mac" ] && ucidef_set_interface_macaddr "wan" "$wan_mac"
 }
 
 board_config_update
@@ -42,11 +78,15 @@ case "$board" in
 dlink,dir-x1860z|\
 dlink,dir-x3060z)
 	ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"
-	zte_setup_macs 54 66
+	zte_setup_macs "tagparam" 0x36 0x42
 	;;
 zte,zxhn-f6600p)
 	ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"
-	zte_setup_macs 98 110
+	zte_setup_macs "tagparam" 0x62 0x6e
+	;;
+zte,zxhn-gm630)
+	ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"
+	zte_setup_macs "parameter" 0xf5 0x101
 	;;
 zte,zxhn-e2631)
 	ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"
