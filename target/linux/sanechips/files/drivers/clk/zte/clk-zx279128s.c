@@ -59,6 +59,8 @@ static const struct zx_reset_line zx279128s_top_resets[] = {
 	 * one reset line instead.
 	 */
 	[ZX279128S_RESET_USB]     = { 0x4c, BIT(9) | BIT(10) | BIT(11) | BIT(14) },
+	/* Ethernet traffic manager; also clears its queue usage */
+	[ZX279128S_RESET_TM]      = { 0x08, BIT(3) },
 };
 
 struct zx_reset_data {
@@ -124,7 +126,19 @@ static int zx_reset_status(struct reset_controller_dev *rcdev, unsigned long id)
 	return !(val & line->mask);
 }
 
+static int zx_reset_reset(struct reset_controller_dev *rcdev, unsigned long id)
+{
+	int ret;
+
+	ret = zx_reset_assert(rcdev, id);
+	if (ret)
+		return ret;
+	fsleep(1000);
+	return zx_reset_deassert(rcdev, id);
+}
+
 static const struct reset_control_ops zx_reset_ops = {
+	.reset = zx_reset_reset,
 	.assert = zx_reset_assert,
 	.deassert = zx_reset_deassert,
 	.status = zx_reset_status,

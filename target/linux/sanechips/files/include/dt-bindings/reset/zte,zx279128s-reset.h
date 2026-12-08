@@ -16,7 +16,9 @@
 #define ZX279128S_RESET_USB_B14		3
 /* All four USB reset lines released at once (vendor BSP dwc2 sequence) */
 #define ZX279128S_RESET_USB		4
-#define ZX279128S_RESET_COUNT		5
+/* Ethernet traffic manager; also clears its queue usage */
+#define ZX279128S_RESET_TM		5
+#define ZX279128S_RESET_COUNT		6
 
 /*
  * Top CRM 2 logical reset lines.
