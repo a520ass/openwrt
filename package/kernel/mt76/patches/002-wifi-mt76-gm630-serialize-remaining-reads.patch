@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: OpenWrt ZX279128S Port <navid@example.invalid>
+Date: Mon, 8 Dec 2026 17:30:00 +0800
+Subject: [PATCH] wifi: mt76: serialize remaining GM630 reads
+
+The shared mt76 patch already routes MMIO and DMA register reads through
+mt76_readl().  Two direct reads remain in the MT7603 TX-polling path, and
+the MT7663 chip-id read needs a board-specific sanity check because a
+racing PCIe read can otherwise be misdetected as another chip.
+
+Use mt76_readl() for the remaining MT7603 TX queue reads and enable the
+existing 0x7663 sanity check on zte,zxhn-gm630.
+
+Signed-off-by: OpenWrt ZX279128S Port <navid@example.invalid>
+---
+--- a/mt7603/mac.c
++++ b/mt7603/mac.c
+@@ -1566,11 +1566,11 @@
+ 			continue;
+ 
+ 		prev_dma_idx = dev->tx_dma_idx[i];
+-		dma_idx = readl(&q->regs->dma_idx);
++		dma_idx = mt76_readl(&q->regs->dma_idx);
+ 		dev->tx_dma_idx[i] = dma_idx;
+ 
+ 		if (dma_idx == prev_dma_idx &&
+-		    dma_idx != readl(&q->regs->cpu_idx))
++		    dma_idx != mt76_readl(&q->regs->cpu_idx))
+ 			break;
+ 	}
+ 
+--- a/mt7615/mmio.c
++++ b/mt7615/mmio.c
+@@ -3,6 +3,7 @@
+ 
+ #include <linux/kernel.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/pci.h>
+ 
+@@ -206,6 +207,22 @@
+ 	dev->ops = ops;
+ 	mdev->rev = (mt76_rr(dev, MT_HW_CHIPID) << 16) |
+ 		    (mt76_rr(dev, MT_HW_REV) & 0xff);
++
++	/*
++	 * An outstanding PCIe read racing with L2C-310 maintenance can make
++	 * the chip id read back as a different value on ZX279128S boards.
++	 * Reject the obviously wrong value on GM630 instead of trying to
++	 * bring up 5 GHz with a mismatched register map.
++	 */
++	if (map == mt7663e_reg_map &&
++	    of_machine_is_compatible("zte,zxhn-gm630") &&
++	    mt76_chip(mdev) != 0x7663) {
++		dev_err(pdev, "GM630_MT7663_INVALID_CHIP_ID %04x\n",
++			mt76_chip(mdev));
++		ret = -ENODEV;
++		goto err_free_dev;
++	}
++
+ 	dev_dbg(mdev->dev, "ASIC revision: %04x\n", mdev->rev);
+ 
+ 	dev->bus_ops = dev->mt76.bus;
