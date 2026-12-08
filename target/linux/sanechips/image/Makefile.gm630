@@ -41,10 +41,14 @@ define Device/zte_zxhn-gm630
   KERNEL_INITRAMFS := kernel-bin | append-dtb | uImage-ramboot-40008000
   KERNEL_INITRAMFS_SUFFIX := .uImage
 
-  # rootfs 分区 90 MiB，只用来卡 check-size 上限
+  # ubi_data 分区 90 MiB (原 plugin_data); UBI container holding a squashfs
+  # "rootfs" volume + an autoresize "rootfs_data" overlay volume. The kernel
+  # stays in its own kernel1 slot (with the ZTE gen-B header), so it is NOT
+  # put inside UBI -- hence KERNEL_IN_UBI is left unset here.
   IMAGE_SIZE := 92160k
   PAGESIZE := 2048
   BLOCKSIZE := 128k
+  UBINIZE_OPTS := -E 5
 
   # WiFi: 2.4 GHz = MT7603EN (14c3:7603), 5 GHz = MT7613AEN.
   # MT7613 is a 7663 die: on the PCI bus it enumerates as 14c3:7663 and
@@ -61,7 +65,13 @@ define Device/zte_zxhn-gm630
 	kmod-mtd-rw nand-utils usbutils block-mount \
 	kmod-nft-offload libustream-mbedtls \
 	luci luci-proto-ppp luci-app-ttyd ttyd luci-theme-bootstrap
-    IMAGES := sysupgrade.tar
-    IMAGE/sysupgrade.tar := sysupgrade-tar | append-metadata
+  # sysupgrade.tar: kernel (gen-B uImage) is written to the kernel1 MTD slot,
+  #   root (bare squashfs) is written into the UBI "rootfs" volume on ubi_data
+  #   by nand_upgrade_tar (platform.sh sets CI_KERNPART/CI_UBIPART).
+  # factory.ubi:  pure UBI image for first-time flashing of the ubi_data
+  #   partition (rootfs + rootfs_data volumes), e.g. from initramfs/ttyd.
+  IMAGES := sysupgrade.tar factory.ubi
+  IMAGE/sysupgrade.tar := sysupgrade-tar | append-metadata
+  IMAGE/factory.ubi := append-ubi | check-size $$$$(IMAGE_SIZE)
 endef
 TARGET_DEVICES += zte_zxhn-gm630
