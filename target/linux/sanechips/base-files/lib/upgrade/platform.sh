@@ -204,12 +204,93 @@ h3600_do_upgrade() {
 	nand_do_upgrade_success
 }
 
+# --- ZTE ZXHN GM630 (ZX279128S): kernel in kernel1 MTD slot (ZTE gen-B
+# header), rootfs in a UBI container on the "ubi_data" MTD partition.
+# The UBI image holds the standard OpenWrt volumes: "rootfs" (squashfs)
+# and "rootfs_data" (autoresize overlay).  nand_upgrade_tar() writes the
+# gen-B kernel to kernel1 and the squashfs into the UBI rootfs volume.
+GM630_UBIPART="ubi_data"
+GM630_KERNPART="kernel1"
+
+gm630_initramfs_prepare() {
+	# When booted from the initramfs (first migration, or recovery), the
+	# ubi_data partition may still hold stock JFFS2/plugin_data or a stale
+	# UBI.  Reformat it so nand_upgrade_prepare_ubi() starts from a clean
+	# container.  On a running system (rootfs_type="ubi") leave it alone:
+	# nand_upgrade_prepare_ubi() already recreates the volumes in place.
+	[ "$(rootfs_type)" = "tmpfs" ] || return 0
+
+	local mtdnum="$(find_mtd_index "$GM630_UBIPART")"
+	[ -n "$mtdnum" ] || {
+		echo "unable to find mtd partition $GM630_UBIPART"
+		return 1
+	}
+
+	ubidetach -m "$mtdnum" 2>/dev/null || :
+	ubiformat "/dev/mtd$mtdnum" -y || {
+		echo "failed to format $GM630_UBIPART"
+		return 1
+	}
+	return 0
+}
+
+gm630_check_image() {
+	local tar_file="$1" board_dir magic fs
+
+	[ "$#" -eq 1 ] || return 1
+
+	# Verifies the tar/CONTROL structure and that root is a known type.
+	nand_do_platform_check zte_zxhn-gm630 "$tar_file" || return 1
+
+	board_dir="$(tar tf "$tar_file" | grep -m 1 '^sysupgrade-.*/$')"
+	board_dir="${board_dir%/}"
+
+	# kernel must carry the ZTE gen-B slot marker followed by a uImage
+	magic="$(tar xOf "$tar_file" "$board_dir/kernel" 2>/dev/null | \
+		dd bs=16 count=1 2>/dev/null | hexdump -v -e '16/1 "%02x"')"
+	[ "$magic" = "999999994444444455555555aaaaaaaa" ] || {
+		echo "Invalid image: kernel lacks the ZTE gen-B header"
+		return 1
+	}
+	magic="$(tar xOf "$tar_file" "$board_dir/kernel" 2>/dev/null | \
+		dd bs=1 skip=480 count=4 2>/dev/null | hexdump -v -e '4/1 "%02x"')"
+	[ "$magic" = "27051956" ] || {
+		echo "Invalid image: expected a uImage after the gen-B header"
+		return 1
+	}
+
+	# root must be a squashfs (goes into the UBI rootfs volume)
+	fs="$(identify_tar "$tar_file" cat "$board_dir/root")"
+	[ "$fs" = "squashfs" ] || {
+		echo "Invalid image: expected squashfs for the UBI rootfs volume"
+		return 1
+	}
+	return 0
+}
+
+gm630_do_upgrade() {
+	local tar_file="$1"
+
+	gm630_check_image "$tar_file" || nand_do_upgrade_failed
+	gm630_initramfs_prepare || nand_do_upgrade_failed
+
+	CI_KERNPART="$GM630_KERNPART"
+	CI_UBIPART="$GM630_UBIPART"
+	CI_ROOTPART="rootfs"
+
+	nand_do_upgrade "$tar_file"
+}
+
 platform_check_image() {
 	local board=$(board_name)
 
 	case "$board" in
 	zte,zxhn-h3600)
 		h3600_check_image "$1"
+		return $?
+		;;
+	zte,zxhn-gm630)
+		gm630_check_image "$1"
 		return $?
 		;;
 	esac
@@ -223,6 +304,9 @@ platform_do_upgrade() {
 	case "$board" in
 	zte,zxhn-h3600)
 		h3600_do_upgrade "$1"
+		;;
+	zte,zxhn-gm630)
+		gm630_do_upgrade "$1"
 		;;
 	*)
 		default_do_upgrade "$1"
