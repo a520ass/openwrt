@@ -50,6 +50,90 @@
 		bootargs-override = "console=ttyAMA0,115200n8 ubi.mtd=ubi_data ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
 	};
 
+	/*
+	 * GPIO LEDs, recovered from the stock GM630 BSP (Linux 4.1.25).
+	 *
+	 * The stock DTB has no gpio-leds / gpio-keys nodes: bspdriver.ko creates
+	 * /dev/ledkey_m and drives a per-board GPIO table.  The GM630 board
+	 * profile is cmiot_128s_boardparam @ 0xc2021224 in the stock vmlinux
+	 * (it carries the literal strings "GM630" @ +0x130 and "ZX279128S"
+	 * @ +0x174); its LED map is at 0xc20244e8, one 16-byte entry per LED
+	 * function id, +0 = flat GPIO number, +4 = enable, +8/+12 = flags.
+	 *
+	 * Flat GPIO = bank * 16 + pin (6 banks gpio0..gpio5, 16 lines each),
+	 * so GPIO 40 = &gpio2 8, GPIO 56 = &gpio3 8.  Function ids come from
+	 * bspdriver.ko: hw_led_pon_ioctl() -> id 9, hw_led_los_ioctl() -> id 10,
+	 * set_wps_led_Single() -> id 63; LAN1..4 are ids 0..3 and match the
+	 * already-verified F6600P layout (GPIO 56..59, PON GPIO 40).
+	 *
+	 * Only LEDs with a confirmed function are listed.  Other enabled entries
+	 * (ids 4/5/21/25/57/61/62 -> GPIO 17/14/13/50/6/36/73) have no name in
+	 * the dump and the en=0 entries (ids 16/17/24/31) are unused.
+	 *
+	 * All LEDs are active-low, as on the F6600P (same SoC / same BSP LED
+	 * framework).  If a LED lights up inverted on real hardware, flip its
+	 * GPIO_ACTIVE_LOW to GPIO_ACTIVE_HIGH.
+	 */
+	leds {
+		compatible = "gpio-leds";
+
+		led_lan1: led-lan1 {
+			label = "gm630:green:lan1";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 8 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_lan2: led-lan2 {
+			label = "gm630:green:lan2";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 9 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_lan3: led-lan3 {
+			label = "gm630:green:lan3";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 10 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_lan4: led-lan4 {
+			label = "gm630:green:lan4";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 11 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_pon: led-pon {
+			label = "gm630:green:pon";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WAN;
+			gpios = <&gpio2 8 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_los: led-los {
+			label = "gm630:red:los";
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_FAULT;
+			gpios = <&gpio2 9 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_wps: led-wps {
+			label = "gm630:green:wps";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WPS;
+			gpios = <&gpio3 7 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+	};
+
 	memory@40000000 {
 		device_type = "memory";
 		reg = <0x40000000 0x20000000>; /* 512 MiB */
