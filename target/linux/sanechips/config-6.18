@@ -167,6 +167,9 @@ CONFIG_FIX_EARLYCON_MEM=y
 # CONFIG_CMDLINE_EXTEND keeps U-Boot console=/mem=/rdinit= and appends ours.
 CONFIG_CMDLINE_BOOL=y
 CONFIG_CMDLINE="earlycon=zteuart,0x94404000"
+# DTS-level bootargs-override (patch 901) wins over U-Boot bootargs,
+# but only for boards whose chosen node defines it (e.g. GM630).
+CONFIG_CMDLINE_OVERRIDE=y
 CONFIG_CMDLINE_EXTEND=y
 CONFIG_FREEZER=y
 CONFIG_FS_IOMAP=y
