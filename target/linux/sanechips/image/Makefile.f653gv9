@@ -51,7 +51,10 @@ define Device/zte_f653gv9
 
   # kernel slot is 32 MiB (kernel1); rootfs/overlay live in the
   # 65 MiB ubi_data UBI container below.
-  IMAGE_SIZE := 66560k  # ubi_data partition (0xbe00000, 0x04100000 = 65 MiB)
+  # ubi_data partition: 0xbe00000, 0x04100000 = 65 MiB
+  # NOTE: no inline comment on IMAGE_SIZE -- it would leave trailing spaces
+  # in the value and break scripts/json_add_image_info.py (get_numerical_size).
+  IMAGE_SIZE := 66560k
   PAGESIZE := 2048
   BLOCKSIZE := 128k
   # UBI container on ubi_data holds a squashfs "rootfs" volume +
