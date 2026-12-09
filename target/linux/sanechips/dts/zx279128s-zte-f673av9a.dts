@@ -111,7 +111,7 @@
 			};
 
 			partition@600000 {
-				label = "parameter-tags";
+				label = "parameter";
 				reg = <0x0600000 0x0400000>;
 				read-only;
 			};
@@ -153,7 +153,7 @@
 			};
 
 			partition@5a00000 {
-				label = "rootfs";
+				label = "osgi1";
 				reg = <0x5a00000 0x03200000>;
 			};
 
@@ -163,7 +163,7 @@
 			};
 
 			partition@be00000 {
-				label = "plugin_data";
+				label = "ubi_data";
 				reg = <0xbe00000 0x04100000>;
 			};
 		};
