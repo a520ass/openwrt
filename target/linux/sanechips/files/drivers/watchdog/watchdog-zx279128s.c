@@ -50,9 +50,11 @@
 #include <linux/workqueue.h>
 #include <linux/jiffies.h>
 #include <linux/smp.h>
+#include <linux/kernel.h>
 
 /* Register offsets within the 0x20-byte watchdog block */
 #define ZX_WDT_LOAD		0x00
+#define ZX_WDT_VALUE		0x04
 #define ZX_WDT_CTRL		0x08
 #define ZX_WDT_INTCLR		0x0c
 #define ZX_WDT_STATUS		0x10
@@ -70,12 +72,25 @@
 #define ZX_WDT_HEARTBEAT_DEFAULT	8
 #define ZX_WDT_RATE_FALLBACK		500000000UL
 
+/*
+ * DIAGNOSTIC BUILD -- do NOT reset on watchdog expiry.
+ *
+ * CTRL bit 3 (reset-on-expiry) is cleared: an expiry now raises PPI14
+ * instead of silently hard-resetting the SoC. Combined with the feed-gap
+ * warning below, this lets us tell a real watchdog expiry (we see the
+ * warning / a stall) from a board-level hard reset (U-Boot appears with
+ * no warning at all). Re-enable bit 3 (writel(9, ...)) once the root
+ * cause is identified.
+ */
+#define ZX_WDT_FEED_WARN_MS		3000
+
 struct zx_wdt {
 	void __iomem		*base;
 	struct clk		*clk;
 	struct delayed_work	feed_work;
 	unsigned long		load;
 	unsigned int		heartbeat;
+	unsigned long		last_feed_jiffies;
 };
 
 /* Arguments passed to the per-CPU feed callback. */
@@ -103,8 +118,9 @@ static void zx_wdt_feed_cpu(void *info)
 	writel(1, b + ZX_WDT_STATUS);
 	/* Reload timeout: stock formula = clock * (heartbeat / 2) */
 	writel(arg->load, b + ZX_WDT_LOAD);
-	/* Re-enable: reset-on-expiry + watchdog enable */
-	writel(9, b + ZX_WDT_CTRL);
+	/* DIAGNOSTIC: enable watchdog but CLEAR reset-on-expiry (bit 3).
+	 * An expiry now raises PPI14 instead of a silent hard reset. */
+	writel(1, b + ZX_WDT_CTRL);
 }
 
 /*
@@ -116,6 +132,20 @@ static void zx_wdt_feed_work(struct work_struct *work)
 	struct zx_wdt *wdt = container_of(to_delayed_work(work),
 					  struct zx_wdt, feed_work);
 	struct zx_wdt_feed_arg arg = { .base = wdt->base, .load = wdt->load };
+	unsigned long elapsed = jiffies - wdt->last_feed_jiffies;
+	unsigned long value = readl(wdt->base + ZX_WDT_VALUE);
+
+	/* DIAGNOSTIC: if this worker was stalled long enough that the
+	 * watchdog may have expired, dump the stack so we can see what
+	 * was running. In diagnostic mode the watchdog does not reset the
+	 * board, so this is a warning instead of a mysterious reboot. */
+	if (elapsed > msecs_to_jiffies(ZX_WDT_FEED_WARN_MS)) {
+		pr_crit("ZX279128S WDT: feed delayed %u ms; counter=0x%lx load=0x%lx\n",
+			jiffies_to_msecs(elapsed), value, wdt->load);
+		dump_stack();
+	}
+
+	wdt->last_feed_jiffies = jiffies;
 
 	/* Service every online CPU's bank, not just one CPU. */
 	on_each_cpu(zx_wdt_feed_cpu, &arg, 1);
@@ -161,6 +191,7 @@ static int zx_wdt_probe(struct platform_device *pdev)
 
 	/* Arm every CPU immediately so any U-Boot timeout is superseded.
 	 * probe() runs in process context, so on_each_cpu() is safe here. */
+	wdt->last_feed_jiffies = jiffies;
 	arg.base = wdt->base;
 	arg.load = wdt->load;
 	on_each_cpu(zx_wdt_feed_cpu, &arg, 1);
@@ -168,7 +199,7 @@ static int zx_wdt_probe(struct platform_device *pdev)
 			   HZ * ZX_WDT_FEED_INTERVAL_SEC);
 
 	dev_info(&pdev->dev,
-		 "ZX279128S watchdog: load=0x%lx (rate=%lu heartbeat=%u), feed every %ds on all CPUs\n",
+		 "ZX279128S watchdog [DIAG no-reset]: load=0x%lx (rate=%lu heartbeat=%u), feed every %ds on all CPUs\n",
 		 wdt->load, rate, wdt->heartbeat, ZX_WDT_FEED_INTERVAL_SEC);
 	return 0;
 }
