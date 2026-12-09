@@ -77,14 +77,10 @@
 #define ZX_WDT_HEARTBEAT_DEFAULT	10
 
 /*
- * DIAGNOSTIC BUILD -- do NOT reset on watchdog expiry.
- *
- * CTRL bit 3 (reset-on-expiry) is cleared: an expiry now raises PPI14
- * instead of silently hard-resetting the SoC. Combined with the feed-gap
- * warning below, this lets us tell a real watchdog expiry (we see the
- * warning / a stall) from a board-level hard reset (U-Boot appears with
- * no warning at all). Re-enable bit 3 (writel(9, ...)) once the root
- * cause is identified.
+ * Reset-on-expiry is ENABLED (CTRL bit3=1, writel(9,...)), with a safe
+ * 10 s timeout. A feed gap >3 s still prints a stack trace as an early
+ * warning before the watchdog would fire, so if a reset ever happens we
+ * can see what was blocking the feed worker right before it.
  */
 #define ZX_WDT_FEED_WARN_MS		3000
 
@@ -122,9 +118,10 @@ static void zx_wdt_feed_cpu(void *info)
 	writel(1, b + ZX_WDT_STATUS);
 	/* Reload timeout: stock formula = clock * (heartbeat / 2) */
 	writel(arg->load, b + ZX_WDT_LOAD);
-	/* DIAGNOSTIC: enable watchdog but CLEAR reset-on-expiry (bit 3).
-	 * An expiry now raises PPI14 instead of a silent hard reset. */
-	writel(1, b + ZX_WDT_CTRL);
+	/* Re-enable: reset-on-expiry + watchdog enable (bit3 + bit0 = 9).
+	 * Timeout is now a safe 10 s (was ~4 s), so a genuine hang still
+	 * resets the board, but normal scheduling jitter cannot trip it. */
+	writel(9, b + ZX_WDT_CTRL);
 }
 
 /*
@@ -139,10 +136,9 @@ static void zx_wdt_feed_work(struct work_struct *work)
 	unsigned long elapsed = jiffies - wdt->last_feed_jiffies;
 	unsigned long value = readl(wdt->base + ZX_WDT_VALUE);
 
-	/* DIAGNOSTIC: if this worker was stalled long enough that the
-	 * watchdog may have expired, dump the stack so we can see what
-	 * was running. In diagnostic mode the watchdog does not reset the
-	 * board, so this is a warning instead of a mysterious reboot. */
+	/* If this worker was stalled long enough that the watchdog may
+	 * expire, dump the stack so we can see what was running before a
+	 * possible reset. */
 	if (elapsed > msecs_to_jiffies(ZX_WDT_FEED_WARN_MS)) {
 		pr_crit("ZX279128S WDT: feed delayed %u ms; counter=0x%lx load=0x%lx\n",
 			jiffies_to_msecs(elapsed), value, wdt->load);
@@ -210,7 +206,7 @@ static int zx_wdt_probe(struct platform_device *pdev)
 			   HZ * ZX_WDT_FEED_INTERVAL_SEC);
 
 	dev_info(&pdev->dev,
-		 "ZX279128S watchdog [DIAG no-reset]: load=0x%lx (%lu Hz * %us = %lus), "
+		 "ZX279128S watchdog: load=0x%lx (%lu Hz * %us = %lus), "
 		 "clk reports %luHz, feed every %ds on all CPUs\n",
 		 wdt->load, ZX_WDT_TICK_HZ, wdt->heartbeat,
 		 wdt->load / ZX_WDT_TICK_HZ, reported_rate, ZX_WDT_FEED_INTERVAL_SEC);
