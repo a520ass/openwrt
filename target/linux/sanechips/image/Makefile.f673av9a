@@ -48,10 +48,14 @@ define Device/zte_f673av9a
   KERNEL_INITRAMFS := kernel-bin | append-dtb | uImage-ramboot
   KERNEL_INITRAMFS_SUFFIX := .uImage
 
-  # firmware partition is 32 MiB; rootfs/overlay live in the image.
-  IMAGE_SIZE := 204800k
+  # kernel slot is 32 MiB (kernel1); rootfs/overlay live in the
+  # 65 MiB ubi_data UBI container below.
+  IMAGE_SIZE := 66560k  # ubi_data partition (0xbe00000, 0x04100000 = 65 MiB)
   PAGESIZE := 2048
   BLOCKSIZE := 128k
+  # UBI container on ubi_data holds a squashfs "rootfs" volume +
+  # an autoresize "rootfs_data" overlay; kernel stays in kernel1 slot.
+  UBINIZE_OPTS := -E 5
 
   DEVICE_PACKAGES := \
 	kmod-usb-dwc2 kmod-usb3 kmod-usb-dwc3 kmod-usb-dwc3-generic-plat \
@@ -61,7 +65,11 @@ define Device/zte_f673av9a
 	kmod-mt7603 kmod-mt7615e kmod-mt7663-firmware-ap wireless-regdb \
 	kmod-nft-offload libustream-mbedtls \
 	luci luci-proto-ppp luci-app-ttyd ttyd luci-theme-bootstrap
-  IMAGES := sysupgrade.tar
+  # sysupgrade.tar: kernel (ZTE hdr + JFFS2/0uImage) -> kernel1 MTD slot,
+  #   root (bare squashfs) -> UBI "rootfs" volume on ubi_data.
+  # factory.ubi: pure UBI image for first-time flashing of ubi_data.
+  IMAGES := sysupgrade.tar factory.ubi
   IMAGE/sysupgrade.tar := sysupgrade-tar | append-metadata
+  IMAGE/factory.ubi := append-ubi | check-size $$$$(IMAGE_SIZE)
 endef
 TARGET_DEVICES += zte_f673av9a
