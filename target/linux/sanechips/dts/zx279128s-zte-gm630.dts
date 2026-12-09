@@ -541,5 +541,7 @@
 /* ------------------------------------------------------------------ */
 &watchdog {
 	status = "okay";
-	heartbeat = <8>;
+	/* A9 TWD LOAD is 32-bit; tick rate measured at 300 MHz => ceiling ~14.3 s.
+	 * 10 s feeds with 2 s margin. heartbeat=10 -> load=3e9 ticks (fits). */
+	heartbeat = <10>;
 };

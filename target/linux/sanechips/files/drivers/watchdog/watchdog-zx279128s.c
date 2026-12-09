@@ -10,9 +10,10 @@
  * The feeding is done from a delayed_work (process context), not from a
  * timer softirq: on_each_cpu() must not be called from interrupt context
  * (smp_call_function_many_cond() has WARN_ON_ONCE(!in_task())).  The 2 s
- * workqueue delay is negligible against the watchdog timeout of minutes
- * to a couple of hours.  If the kernel genuinely hangs the work stops
- * running and the watchdog still resets the board.
+ * The A9 TWD LOAD register is only 32 bits. At the measured 300 MHz that
+ * caps the timeout at ~14.3 s; anything larger wraps into a dangerous
+ * short timeout. The old "tens of minutes / prescaler" assumption was
+ * wrong -- the stock design is a SHORT timeout fed frequently.
  *
  * Problem this solves
  * -------------------
@@ -22,8 +23,8 @@
  * per-CPU timer in drivers/watchdog/wdt_zx.c. Mainline Linux has no driver
  * for this block (the old "arm,cortex-a9-twd-wdt" binding was dropped), so
  * on OpenWrt nobody ever feeds it. It eventually expires and hard-resets the
- * SoC with no prior kernel message -- the user just sees U-Boot appear again
- * after a few minutes to a couple of hours.
+ * SoC with no prior kernel message -- the user just sees U-Boot appear again.
+ * Measured timeout with heartbeat=8 was ~4 s (rate * heartbeat/2).
  *
  * This driver reproduces the stock feed sequence (reverse engineered from
  * the vendor vmlinux: hw_watchdog_reset / zx_wdt_probe / bsp_watchdog_conf in
@@ -64,13 +65,16 @@
 #define ZX_WDT_UNLOCK1		0x12345678
 #define ZX_WDT_UNLOCK2		0x87654321
 
-/* Feed far more often than the longest plausible timeout. The stock clock
- * is 500 MHz and heartbeat 8 -> load = 500e6*4, i.e. tens of minutes with
- * the hardware prescaler; feeding every 2 s has a huge safety margin while
- * still letting the watchdog reset a truly hung kernel. */
+/* Measured on GM630: U-Boot's `watchdog reset` uses ms*0x493E0 (300000
+ * ticks/ms) and the observed countdown matches 300 MHz -- the A9 TWD has
+ * NO prescaler. LOAD is 32-bit, so timeout = load/300MHz and the hard
+ * ceiling is 0xFFFFFFFF/300MHz ~= 14.3 s. Do not use clk_get_rate() here:
+ * the clock framework reports A9_PERIPH (500 MHz) which disagrees with
+ * the actual watchdog tick rate and would overflow load at heartbeat=10. */
+#define ZX_WDT_TICK_HZ			300000000UL
+#define ZX_WDT_LOAD_MAX			0xFFFFFF00UL
 #define ZX_WDT_FEED_INTERVAL_SEC	2
-#define ZX_WDT_HEARTBEAT_DEFAULT	8
-#define ZX_WDT_RATE_FALLBACK		500000000UL
+#define ZX_WDT_HEARTBEAT_DEFAULT	10
 
 /*
  * DIAGNOSTIC BUILD -- do NOT reset on watchdog expiry.
@@ -159,7 +163,7 @@ static int zx_wdt_probe(struct platform_device *pdev)
 	struct zx_wdt *wdt;
 	struct zx_wdt_feed_arg arg;
 	struct resource *res;
-	unsigned long rate = ZX_WDT_RATE_FALLBACK;
+	unsigned long reported_rate = 0;
 	int ret;
 
 	wdt = devm_kzalloc(&pdev->dev, sizeof(*wdt), GFP_KERNEL);
@@ -171,20 +175,27 @@ static int zx_wdt_probe(struct platform_device *pdev)
 	if (IS_ERR(wdt->base))
 		return PTR_ERR(wdt->base);
 
-	/* topcrm A9_PERIPH clock from the DTS node is what the stock driver
-	 * uses with clk_get_rate(); if unavailable, fall back to 500 MHz. */
+	/* Enable the clock so the block runs, but do NOT use its rate for the
+	 * timeout: A9_PERIPH (500 MHz) is not the watchdog tick rate (300 MHz). */
 	wdt->clk = devm_clk_get(&pdev->dev, NULL);
 	if (!IS_ERR(wdt->clk)) {
 		ret = clk_prepare_enable(wdt->clk);
-		if (!ret && clk_get_rate(wdt->clk))
-			rate = clk_get_rate(wdt->clk);
+		if (!ret)
+			reported_rate = clk_get_rate(wdt->clk);
 	}
 
 	wdt->heartbeat = ZX_WDT_HEARTBEAT_DEFAULT;
 	of_property_read_u32(pdev->dev.of_node, "heartbeat", &wdt->heartbeat);
-	wdt->load = rate * (wdt->heartbeat / 2);
-	if (!wdt->load)
-		wdt->load = ZX_WDT_RATE_FALLBACK * (ZX_WDT_HEARTBEAT_DEFAULT / 2);
+
+	/* Clamp BEFORE the multiply: heartbeat comes from DTS and a 32-bit
+	 * multiply would itself overflow before the check could catch it.
+	 * LOAD_MAX/TICK_HZ ~= 14 s on this hardware. */
+	if (wdt->heartbeat > ZX_WDT_LOAD_MAX / ZX_WDT_TICK_HZ) {
+		dev_warn(&pdev->dev, "heartbeat %us exceeds 32-bit LOAD, clamp to %lus\n",
+			 wdt->heartbeat, ZX_WDT_LOAD_MAX / ZX_WDT_TICK_HZ);
+		wdt->heartbeat = ZX_WDT_LOAD_MAX / ZX_WDT_TICK_HZ;
+	}
+	wdt->load = ZX_WDT_TICK_HZ * wdt->heartbeat;
 
 	INIT_DELAYED_WORK(&wdt->feed_work, zx_wdt_feed_work);
 	platform_set_drvdata(pdev, wdt);
@@ -199,8 +210,10 @@ static int zx_wdt_probe(struct platform_device *pdev)
 			   HZ * ZX_WDT_FEED_INTERVAL_SEC);
 
 	dev_info(&pdev->dev,
-		 "ZX279128S watchdog [DIAG no-reset]: load=0x%lx (rate=%lu heartbeat=%u), feed every %ds on all CPUs\n",
-		 wdt->load, rate, wdt->heartbeat, ZX_WDT_FEED_INTERVAL_SEC);
+		 "ZX279128S watchdog [DIAG no-reset]: load=0x%lx (%lu Hz * %us = %lus), "
+		 "clk reports %luHz, feed every %ds on all CPUs\n",
+		 wdt->load, ZX_WDT_TICK_HZ, wdt->heartbeat,
+		 wdt->load / ZX_WDT_TICK_HZ, reported_rate, ZX_WDT_FEED_INTERVAL_SEC);
 	return 0;
 }
 
