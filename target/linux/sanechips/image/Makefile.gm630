@@ -10,15 +10,6 @@
 # For initramfs-only smoke testing, flash the uImage alone to kernel1
 # and boot with `bootm`.
 
-define Build/uImage-ramboot-40008000
-	$(if $(UIMAGE_TIME),SOURCE_DATE_EPOCH="$(UIMAGE_TIME)") \
-	mkimage -A $(LINUX_KARCH) -O linux -T kernel -C none \
-		-a 0x40008000 -e 0x40008000 \
-		-n '$(call toupper,$(LINUX_KARCH)) $(VERSION_DIST) Linux-$(LINUX_VERSION)' \
-		-d $@ $@.new
-	mv $@.new $@
-endef
-
 # 480 字节 ZTE gen-B 头；紧凑输出，不填充到 32M
 define Build/zte-genb
 	python3 $(TOPDIR)/tools/zte_kernel_image.py build $@ -o $@.new --no-pad --quiet
@@ -38,7 +29,7 @@ define Device/zte_zxhn-gm630
   KERNEL := kernel-bin | append-dtb | uImage none | zte-genb
 
   # 冒烟：裸 uImage，tftp + bootm 0x44000000
-  KERNEL_INITRAMFS := kernel-bin | append-dtb | uImage-ramboot-40008000
+  KERNEL_INITRAMFS := kernel-bin | append-dtb | uImage-ramboot
   KERNEL_INITRAMFS_SUFFIX := .uImage
 
   # ubi_data 分区 90 MiB (原 plugin_data); UBI container holding a squashfs
