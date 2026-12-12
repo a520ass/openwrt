@@ -26,7 +26,7 @@
 #
 # 头的字段布局与两项 CRC 都是拿 work/f673.bin 逐字节验过的，见脚本开头的说明。
 # $(1) 是填充到的槽大小，默认 32 MiB。
-define Build/zte-f673av9a-hdr
+define Build/zte-f653gv9-hdr
 	python3 $(TOPDIR)/tools/zte_f673av9a_kernel_image.py \
 		pack $@ -o $@.new --pad-to $(if $(1),$(1),32M) --quiet
 	mv $@.new $@
