@@ -40,6 +40,8 @@
 
 #include "zte/zx279128s.dtsi"
 #include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
 
 / {
 	model = "ZTE F673AV9A";
@@ -64,6 +66,123 @@
 		 * is appended from CONFIG_CMDLINE (EXTEND).
 		 */
 		bootargs-override = "console=ttyAMA0,115200n8 ubi.mtd=ubi_data ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
+	};
+
+	/*
+	 * The stock DTB has no gpio-leds / gpio-keys nodes: bspdriver.ko creates
+	 * /dev/ledkey_m and drives a per-board GPIO table. The F673AV9a profile is
+	 * the boardparam containing the literal "F673AV9a" (0xc06c2148 in the
+	 * stock vmlinux); its 97-entry GPIO table is at file offset 0x8030bc,
+	 * each entry {flat_gpio, type, level, init, name_ptr}. Flat GPIO =
+	 * bank * 16 + pin (6 banks gpio0..gpio5, 16 lines each), matching the
+	 * already-verified mapping (e.g. GPIO 52 = &gpio3 4, the WiFi reset).
+	 *
+	 * Extracted from that table:
+	 *   LAN_LED1..4 = 56..59, LED_PON = 41, LED_LOS = 8, LED_POWER = 40,
+	 *   LED_WLAN = 12, LED_WPS_G = 60, LED_USB = 51 (USB2 = 22).
+	 *   Keys (type=0, level=INV => active low):
+	 *     KEY_RESTORE = 2, WPS_SW = 1, WLAN_SW = 3.
+	 *
+	 * The stock BSP drives these LEDs active-low (same framework as GM630 /
+	 * F6600P). If an LED lights inverted on real hardware, flip its flag to
+	 * GPIO_ACTIVE_HIGH.
+	 */
+	leds {
+		compatible = "gpio-leds";
+
+		led_lan1: led-lan1 {
+			label = "f673av9a:green:lan1";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 8 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_lan2: led-lan2 {
+			label = "f673av9a:green:lan2";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 9 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_lan3: led-lan3 {
+			label = "f673av9a:green:lan3";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 10 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_lan4: led-lan4 {
+			label = "f673av9a:green:lan4";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 11 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_pon: led-pon {
+			label = "f673av9a:green:pon";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WAN;
+			gpios = <&gpio2 9 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_los: led-los {
+			label = "f673av9a:red:los";
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_FAULT;
+			gpios = <&gpio0 8 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_power: led-power {
+			label = "f673av9a:green:power";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_POWER;
+			gpios = <&gpio2 8 GPIO_ACTIVE_LOW>;
+			default-state = "on";
+		};
+
+		led_wlan: led-wlan {
+			label = "f673av9a:green:wlan";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WLAN;
+			gpios = <&gpio0 12 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_wps: led-wps {
+			label = "f673av9a:green:wps";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WPS;
+			gpios = <&gpio3 12 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+	};
+
+	keys {
+		compatible = "gpio-keys";
+
+		button_reset: button-reset {
+			label = "reset";
+			linux,code = <KEY_RESTART>;
+			gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
+		};
+
+		button_wps: button-wps {
+			label = "wps";
+			linux,code = <KEY_WPS_BUTTON>;
+			gpios = <&gpio0 1 GPIO_ACTIVE_LOW>;
+		};
+
+		button_wlan: button-wlan {
+			label = "wlan";
+			linux,code = <KEY_RFKILL>;
+			gpios = <&gpio0 3 GPIO_ACTIVE_LOW>;
+		};
 	};
 
 	memory@40000000 {

@@ -34,6 +34,16 @@ zte,zxhn-gm630)
 	ucidef_set_led_netdev "lan3" "LAN3" "gm630:green:lan3" "lan2" "link tx rx"
 	ucidef_set_led_netdev "lan4" "LAN4" "gm630:green:lan4" "lan3" "link tx rx"
 	;;
+zte,f673av9a)
+	# LAN LEDs 1..4 map to the physical ports; the first port is the WAN
+	# in the OpenWrt default layout, so lan1:green follows "wan" and the
+	# rest follow lan1/lan2/lan3 (same SoC/LED scheme as GM630/F6600P).
+	ucidef_set_led_netdev "lan1" "LAN1" "f673av9a:green:lan1" "wan" "link tx rx"
+	ucidef_set_led_netdev "lan2" "LAN2" "f673av9a:green:lan2" "lan1" "link tx rx"
+	ucidef_set_led_netdev "lan3" "LAN3" "f673av9a:green:lan3" "lan2" "link tx rx"
+	ucidef_set_led_netdev "lan4" "LAN4" "f673av9a:green:lan4" "lan3" "link tx rx"
+	ucidef_set_led_netdev "wlan" "Wi-Fi 2.4G" "f673av9a:green:wlan" "phy0-ap0" "link tx rx"
+	;;
 esac
 
 board_config_flush
