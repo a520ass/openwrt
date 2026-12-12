@@ -544,4 +544,9 @@
 	/* A9 TWD LOAD is 32-bit; tick rate measured at 300 MHz => ceiling ~14.3 s.
 	 * 10 s feeds with 2 s margin. heartbeat=10 -> load=3e9 ticks (fits). */
 	heartbeat = <10>;
+	/* DIAGNOSTIC: switch the watchdog off instead of feeding it, to tell
+	 * "watchdog reset after a kernel hang" apart from a hardware reset.
+	 * While this line exists a hung kernel FREEZES instead of rebooting.
+	 * Delete this line to restore the normal fed watchdog. */
+	zte,wdt-disable;
 };

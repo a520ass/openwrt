@@ -49,6 +49,7 @@
 #include <linux/of.h>
 #include <linux/slab.h>
 #include <linux/workqueue.h>
+#include <linux/delay.h>
 #include <linux/jiffies.h>
 #include <linux/smp.h>
 #include <linux/kernel.h>
@@ -154,6 +155,37 @@ static void zx_wdt_feed_work(struct work_struct *work)
 			   HZ * ZX_WDT_FEED_INTERVAL_SEC);
 }
 
+/*
+ * Diagnostic mode (DTS: zte,wdt-disable): switch the watchdog OFF on every
+ * CPU bank and never feed it.  With reset-on-expiry gone, a kernel hang can
+ * no longer "reboot" the board -- it would just freeze.  So if the board
+ * still finds its way back to U-Boot with this build, the reset source is
+ * hardware (power / thermal / PMIC / SoC), not the watchdog.
+ */
+static void zx_wdt_disable_cpu(void *info)
+{
+	void __iomem *b = info;
+
+	writel(ZX_WDT_UNLOCK1, b + ZX_WDT_LOCK);
+	writel(ZX_WDT_UNLOCK2, b + ZX_WDT_LOCK);
+	writel(0, b + ZX_WDT_CTRL);
+}
+
+struct zx_wdt_reg_arg {
+	void __iomem	*base;
+	const char	*tag;
+};
+
+/* Reads must run on the owning CPU: the registers are banked per core. */
+static void zx_wdt_reg_cpu(void *info)
+{
+	struct zx_wdt_reg_arg *arg = info;
+
+	pr_info("ZX279128S WDT: cpu%d %-6s CTRL=0x%x VALUE=0x%x\n",
+		smp_processor_id(), arg->tag,
+		readl(arg->base + ZX_WDT_CTRL), readl(arg->base + ZX_WDT_VALUE));
+}
+
 static int zx_wdt_probe(struct platform_device *pdev)
 {
 	struct zx_wdt *wdt;
@@ -178,6 +210,24 @@ static int zx_wdt_probe(struct platform_device *pdev)
 		ret = clk_prepare_enable(wdt->clk);
 		if (!ret)
 			reported_rate = clk_get_rate(wdt->clk);
+	}
+
+	if (of_property_read_bool(pdev->dev.of_node, "zte,wdt-disable")) {
+		/* load stays 0: zx_wdt_remove() uses that to skip the
+		 * (never initialised) feed work. */
+		struct zx_wdt_reg_arg reg = { .base = wdt->base, .tag = "before" };
+
+		on_each_cpu(zx_wdt_reg_cpu, &reg, 1);
+		on_each_cpu(zx_wdt_disable_cpu, wdt->base, 1);
+		/* 200 ms at 300 MHz would move VALUE by ~60000000: if the
+		 * "after" read equals the "before" read the counter is really
+		 * stopped and no watchdog reset can occur any more. */
+		msleep(200);
+		reg.tag = "after";
+		on_each_cpu(zx_wdt_reg_cpu, &reg, 1);
+		dev_info(&pdev->dev,
+			"watchdog DISABLED (diagnostic build): no feed, reset-on-expiry off\n");
+		return 0;
 	}
 
 	wdt->heartbeat = ZX_WDT_HEARTBEAT_DEFAULT;
@@ -216,6 +266,10 @@ static int zx_wdt_probe(struct platform_device *pdev)
 static void zx_wdt_remove(struct platform_device *pdev)
 {
 	struct zx_wdt *wdt = platform_get_drvdata(pdev);
+
+	/* Diagnostic builds leave feed_work uninitialised (load == 0). */
+	if (!wdt->load)
+		return;
 
 	cancel_delayed_work_sync(&wdt->feed_work);
 	if (!IS_ERR(wdt->clk))
