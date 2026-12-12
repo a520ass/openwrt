@@ -534,6 +534,7 @@ CONFIG_ZSTD_COMMON=y
 CONFIG_ZSTD_COMPRESS=y
 CONFIG_ZSTD_DECOMPRESS=y
 CONFIG_ZX279128S_ETH=y
+CONFIG_ZX279128S_THERMAL=y
 # GM630 kernel configuration additions
 # Append to target/linux/sanechips/config-6.18 (or use as a
 # CONFIG_TARGET_KERNEL_PARTSIZE fragment).

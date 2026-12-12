@@ -16,7 +16,7 @@ new file mode 100644
 index 0000000000..d5fc2d276f
 --- /dev/null
 +++ b/arch/arm/boot/dts/zte/zx279128s.dtsi
-@@ -0,0 +1,426 @@
+@@ -0,0 +1,454 @@
 +// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
 +/*
 + * ZTE zx279128s SoC: dual Cortex-A9 with an L2C-310 cache controller, a
@@ -440,6 +440,34 @@ index 0000000000..d5fc2d276f
 +			#address-cells = <1>;
 +			#size-cells = <0>;
 +			status = "disabled";
++		};
++
++		/*
++		 * On-die temperature sensor, a small block inside the CRM2
++		 * register space.  The stock node lists three interrupt
++		 * pairs as well; the sensor is polled instead.
++		 */
++		soc_thermal: temp@94100034 {
++			compatible = "zxic,tempsensor";
++			reg = <0x94100034 0x0c>;
++			#thermal-sensor-cells = <0>;
++			status = "okay";
++		};
++	};
++
++	thermal-zones {
++		soc-thermal {
++			polling-delay-passive = <2000>;
++			polling-delay = <5000>;
++			thermal-sensors = <&soc_thermal>;
++
++			trips {
++				soc_crit: crit {
++					temperature = <110000>;
++					hysteresis = <5000>;
++					type = "critical";
++				};
++			};
 +		};
 +	};
 +};
