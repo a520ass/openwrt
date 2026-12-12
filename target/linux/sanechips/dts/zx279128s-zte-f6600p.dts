@@ -437,10 +437,6 @@
 	};
 };
 
-&l2cc {
-	zte,l2c-io-read-lock;
-};
-
 / {
 	soc {
 		soc_thermal: temp@94100034 {

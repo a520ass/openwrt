@@ -16,7 +16,7 @@ new file mode 100644
 index 0000000000..d5fc2d276f
 --- /dev/null
 +++ b/arch/arm/boot/dts/zte/zx279128s.dtsi
-@@ -0,0 +1,417 @@
+@@ -0,0 +1,426 @@
 +// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
 +/*
 + * ZTE zx279128s SoC: dual Cortex-A9 with an L2C-310 cache controller, a
@@ -123,6 +123,15 @@ index 0000000000..d5fc2d276f
 +			reg = <0x00c00000 0x1000>;
 +			cache-unified;
 +			cache-level = <2>;
++			/*
++			 * A device read that is still outstanding while an L2C
++			 * range or sync operation runs deadlocks the
++			 * interconnect on this SoC.  Ask for the lock here so
++			 * every board on it gets it (patch 005); without this
++			 * property outer_io_lock() is a no-op even though
++			 * CONFIG_CACHE_L2X0_IO_LOCK is set.
++			 */
++			zte,l2c-io-read-lock;
 +			arm,data-latency = <2 2 2>;
 +			arm,tag-latency = <2 2 2>;
 +			/*

@@ -170,14 +170,9 @@
 };
 
 /*
- * GM630 shares the ZX279128S L2C-310 device-read/interconnect deadlock issue with the
- * Z500 board.  Enable the ZTE L2C IO-read serialization hook provided by
- * patch 005; without this property outer_io_lock() is a no-op even though
- * CONFIG_CACHE_L2X0_IO_LOCK is set.
+ * The L2C-310 device-read serialization (zte,l2c-io-read-lock, patch 005)
+ * lives in the SoC dtsi since every ZX279128S board shares that deadlock.
  */
-&l2cc {
-	zte,l2c-io-read-lock;
-};
 
 /* ------------------------------------------------------------------ */
 /* NAND - must live under /soc so it inherits interrupt-parent = <&gic> */
