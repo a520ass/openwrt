@@ -26,7 +26,6 @@
 #include <linux/math.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
-#include <linux/module_platform_driver.h>
 #include <linux/mutex.h>
 #include <linux/platform_device.h>
 #include <linux/sysfs.h>
