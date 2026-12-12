@@ -27,7 +27,7 @@
 # $(1) 是填充到的槽大小，默认 32 MiB。
 define Build/zte-f673av9a-hdr
 	python3 $(TOPDIR)/tools/zte_f673av9a_kernel_image.py \
-		pack $@ -o $@.new --pad-to $(if $(1),$(1),32M) --quiet
+		pack $@ -o $@.new --jffs2-pad 0 --no-pad --quiet
 	mv $@.new $@
 endef
 
