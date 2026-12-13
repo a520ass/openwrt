@@ -23,6 +23,7 @@
 #include <linux/bitops.h>
 #include <linux/delay.h>
 #include <linux/io.h>
+#include <linux/ioport.h>
 #include <linux/math.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
@@ -210,6 +211,7 @@ static int zx_temp_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct thermal_zone_device *tz;
 	struct zx_temp *zt;
+	struct resource *res;
 	u32 code;
 	int temp;
 	int ret;
@@ -218,9 +220,18 @@ static int zx_temp_probe(struct platform_device *pdev)
 	if (!zt)
 		return -ENOMEM;
 
-	zt->base = devm_platform_ioremap_resource(pdev, 0);
-	if (IS_ERR(zt->base))
-		return PTR_ERR(zt->base);
+	/* The sensor registers at 0x34 live inside the CRM2 register page
+	 * (0x94100000..0x94100fff) which the clock driver already claims as
+	 * one resource.  devm_platform_ioremap_resource() would request that
+	 * whole page again and fail with -EBUSY, so map the (already claimed)
+	 * range without claiming it a second time.
+	 */
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	if (!res)
+		return dev_err_probe(dev, -ENODEV, "no sensor registers\n");
+	zt->base = devm_ioremap(dev, res->start, resource_size(res));
+	if (!zt->base)
+		return dev_err_probe(dev, -ENOMEM, "cannot map sensor registers\n");
 
 	mutex_init(&zt->lock);
 	platform_set_drvdata(pdev, zt);
