@@ -489,11 +489,7 @@
 	phy-names = "pcie";
 	/* DMA goes through the ACP window, see acp@a20000 below */
 	dma-coherent;
-	/* DIAGNOSTIC (temporary): WiFi disabled to test whether the MTK cards
-	 * / mt76 trigger the intermittent reboot. This keeps the controllers
-	 * from probing so neither card is initialized -- the software
-	 * equivalent of unplugging both cards. Restore to "okay" after test. */
-	status = "disabled";
+	status = "okay";
 
 	/* MT7603EN 2.4 GHz: each unit's own calibration is copied at first
 	 * boot by 05-wlan-caldata from the stock JFFS2 "wlan-fs" partition into
@@ -511,9 +507,7 @@
 	phy-names = "pcie";
 	/* DMA goes through the ACP window, see acp@a20000 below */
 	dma-coherent;
-	/* DIAGNOSTIC (temporary): see pcie0 -- 5 GHz radio disabled for the
-	 * reboot test. Restore to "okay" after test. */
-	status = "disabled";
+	status = "okay";
 
 	/* MT7613AEN / MT7663 5 GHz: per-unit calibration copied at first boot
 	 * from stock JFFS2 "wlan-fs" into "wlan-cal" at offset 0x200. Fixes both
