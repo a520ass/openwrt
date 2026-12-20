@@ -164,24 +164,32 @@
 	};
 
 	keys {
-		compatible = "gpio-keys";
+		/*
+		 * Polled mode is mandatory on ZX279128S: IRQ mode on the ZTE GPIO
+		 * controller triggers an RCU lockup on button press.
+		 */
+		compatible = "gpio-keys-polled";
+		poll-interval = <50>;
 
 		button_reset: button-reset {
 			label = "reset";
 			linux,code = <KEY_RESTART>;
 			gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
+			debounce-interval = <60>;
 		};
 
 		button_wps: button-wps {
 			label = "wps";
 			linux,code = <KEY_WPS_BUTTON>;
 			gpios = <&gpio0 1 GPIO_ACTIVE_LOW>;
+			debounce-interval = <60>;
 		};
 
 		button_wlan: button-wlan {
 			label = "wlan";
 			linux,code = <KEY_RFKILL>;
 			gpios = <&gpio0 3 GPIO_ACTIVE_LOW>;
+			debounce-interval = <60>;
 		};
 	};
 

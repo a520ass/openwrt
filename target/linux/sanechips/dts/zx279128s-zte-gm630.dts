@@ -134,6 +134,35 @@
 		};
 	};
 
+	/*
+	 * GPIO keys, confirmed on real hardware with U-Boot "gpiotest gvalue":
+	 *   - Flat GPIO 61 (&gpio3 13): WLAN_SW, idle=1, pressed=0
+	 *   - Flat GPIO 62 (&gpio3 14): RESET,   idle=1, pressed=0
+	 * Flat GPIO 49 (&gpio3 1) reads 0 at rest and does not follow WPS, so
+	 * it is not a key and is left out.
+	 *
+	 * Polled mode is mandatory on ZX279128S: IRQ mode on the ZTE GPIO
+	 * controller triggers an RCU lockup on button press.
+	 */
+	keys {
+		compatible = "gpio-keys-polled";
+		poll-interval = <50>;
+
+		key-reset {
+			label = "reset";
+			gpios = <&gpio3 14 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_RESTART>;
+			debounce-interval = <60>;
+		};
+
+		key-wlan {
+			label = "wlan";
+			gpios = <&gpio3 13 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_RFKILL>;
+			debounce-interval = <60>;
+		};
+	};
+
 	memory@40000000 {
 		device_type = "memory";
 		reg = <0x40000000 0x20000000>; /* 512 MiB */
