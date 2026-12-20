@@ -138,6 +138,7 @@
 	 * GPIO keys, confirmed on real hardware with U-Boot "gpiotest gvalue":
 	 *   - Flat GPIO 61 (&gpio3 13): WLAN_SW, idle=1, pressed=0
 	 *   - Flat GPIO 62 (&gpio3 14): RESET,   idle=1, pressed=0
+	 *   - Flat GPIO  0 (&gpio0  0): WPS_SW
 	 * Flat GPIO 49 (&gpio3 1) reads 0 at rest and does not follow WPS, so
 	 * it is not a key and is left out.
 	 *
@@ -159,6 +160,13 @@
 			label = "wlan";
 			gpios = <&gpio3 13 GPIO_ACTIVE_LOW>;
 			linux,code = <KEY_RFKILL>;
+			debounce-interval = <60>;
+		};
+
+		key-wps {
+			label = "wps";
+			gpios = <&gpio0 0 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_WPS_BUTTON>;
 			debounce-interval = <60>;
 		};
 	};
