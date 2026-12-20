@@ -350,4 +350,8 @@
 &watchdog {
 	status = "okay";
 	heartbeat = <8>;
+	/* DIAGNOSTIC: switch the TWD off on every CPU and never feed it, so a
+	 * kernel hang freezes instead of rebooting. Remove this property for a
+	 * normal build (fed watchdog preserved). */
+	zte,wdt-disable;
 };

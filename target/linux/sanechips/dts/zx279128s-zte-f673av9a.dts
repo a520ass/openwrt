@@ -552,9 +552,8 @@
 &watchdog {
 	status = "okay";
 	heartbeat = <8>;
-	/* Diagnostic switch of the watchdog driver: with
-	 *   zte,wdt-disable;
-	 * the TWD is switched off on every CPU and never fed, so a hung
-	 * kernel freezes instead of rebooting. Only add it while chasing a
-	 * reboot cause; a normal build keeps the fed watchdog. */
+	/* DIAGNOSTIC: switch the TWD off on every CPU and never feed it, so a
+	 * kernel hang freezes instead of rebooting. Remove this property for a
+	 * normal build (fed watchdog preserved). */
+	zte,wdt-disable;
 };
