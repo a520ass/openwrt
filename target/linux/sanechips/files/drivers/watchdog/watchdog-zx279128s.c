@@ -76,6 +76,10 @@
 #define ZX_WDT_LOAD_MAX			0xFFFFFF00UL
 #define ZX_WDT_FEED_INTERVAL_SEC	2
 #define ZX_WDT_HEARTBEAT_DEFAULT	10
+/* Diagnostic build: re-write the disable flag this often so a late
+ * re-enable (e.g. a secondary CPU coming online or another driver touching
+ * the TWD) cannot bring reset-on-expiry back. */
+#define ZX_WDT_DISABLE_INTERVAL_SEC	2
 
 /*
  * Reset-on-expiry is ENABLED (CTRL bit3=1, writel(9,...)), with a safe
@@ -171,6 +175,22 @@ static void zx_wdt_disable_cpu(void *info)
 	writel(0, b + ZX_WDT_CTRL);
 }
 
+/*
+ * Diagnostic mode worker: periodically re-write CTRL=0 on every CPU bank.
+ * Process context (workqueue) so on_each_cpu() is legal. Re-arming keeps
+ * the TWD off even if something re-enables it after probe.
+ */
+static void zx_wdt_disable_work(struct work_struct *work)
+{
+	struct zx_wdt *wdt = container_of(to_delayed_work(work),
+					  struct zx_wdt, feed_work);
+
+	on_each_cpu(zx_wdt_disable_cpu, wdt->base, 1);
+
+	queue_delayed_work(system_wq, &wdt->feed_work,
+			   HZ * ZX_WDT_DISABLE_INTERVAL_SEC);
+}
+
 struct zx_wdt_reg_arg {
 	void __iomem	*base;
 	const char	*tag;
@@ -213,8 +233,6 @@ static int zx_wdt_probe(struct platform_device *pdev)
 	}
 
 	if (of_property_read_bool(pdev->dev.of_node, "zte,wdt-disable")) {
-		/* load stays 0: zx_wdt_remove() uses that to skip the
-		 * (never initialised) feed work. */
 		struct zx_wdt_reg_arg reg = { .base = wdt->base, .tag = "before" };
 
 		on_each_cpu(zx_wdt_reg_cpu, &reg, 1);
@@ -225,8 +243,19 @@ static int zx_wdt_probe(struct platform_device *pdev)
 		msleep(200);
 		reg.tag = "after";
 		on_each_cpu(zx_wdt_reg_cpu, &reg, 1);
+
+		/* Keep hammering CTRL=0 every few seconds. If any later code
+		 * re-arms the TWD (secondary CPU hotplug, another driver), the
+		 * next pass switches it straight back off before it can expire. */
+		platform_set_drvdata(pdev, wdt);
+		INIT_DELAYED_WORK(&wdt->feed_work, zx_wdt_disable_work);
+		queue_delayed_work(system_wq, &wdt->feed_work,
+				   HZ * ZX_WDT_DISABLE_INTERVAL_SEC);
+
 		dev_info(&pdev->dev,
-			"watchdog DISABLED (diagnostic build): no feed, reset-on-expiry off\n");
+			"watchdog DISABLED (diagnostic build): no feed, reset-on-expiry off, "
+			"CTRL=0 re-written every %ds on all CPUs\n",
+			ZX_WDT_DISABLE_INTERVAL_SEC);
 		return 0;
 	}
 
@@ -267,10 +296,7 @@ static void zx_wdt_remove(struct platform_device *pdev)
 {
 	struct zx_wdt *wdt = platform_get_drvdata(pdev);
 
-	/* Diagnostic builds leave feed_work uninitialised (load == 0). */
-	if (!wdt->load)
-		return;
-
+	/* Both normal and diagnostic builds now run a delayed work. */
 	cancel_delayed_work_sync(&wdt->feed_work);
 	if (!IS_ERR(wdt->clk))
 		clk_disable_unprepare(wdt->clk);
