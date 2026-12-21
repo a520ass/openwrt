@@ -348,10 +348,7 @@
  * still gets reset if it genuinely hangs (fail-safe preserved).          */
 /* ------------------------------------------------------------------ */
 &watchdog {
-	status = "okay";
-	heartbeat = <8>;
-	/* DIAGNOSTIC: switch the TWD off on every CPU and never feed it, so a
-	 * kernel hang freezes instead of rebooting. Remove this property for a
-	 * normal build (fed watchdog preserved). */
-	zte,wdt-disable;
+	/* U-Boot leaves the TWD disabled on this board. Keep the Linux driver
+	 * from probing so nothing arms/feeds it at all. */
+	status = "disabled";
 };

@@ -596,12 +596,7 @@
  * still gets reset if it genuinely hangs (fail-safe preserved).          */
 /* ------------------------------------------------------------------ */
 &watchdog {
-	status = "okay";
-	/* A9 TWD LOAD is 32-bit; tick rate measured at 300 MHz => ceiling ~14.3 s.
-	 * 10 s feeds with 2 s margin. heartbeat=10 -> load=3e9 ticks (fits). */
-	heartbeat = <10>;
-	/* DIAGNOSTIC: switch the TWD off on every CPU and never feed it, so a
-	 * kernel hang freezes instead of rebooting. Remove this property for a
-	 * normal build (fed watchdog preserved). */
-	zte,wdt-disable;
+	/* U-Boot leaves the TWD disabled on this board. Keep the Linux driver
+	 * from probing so nothing arms/feeds it at all. */
+	status = "disabled";
 };
