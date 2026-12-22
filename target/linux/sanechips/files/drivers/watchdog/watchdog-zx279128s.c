@@ -1,38 +1,37 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * ZTE ZX279128S / ZX279127 watchdog driver (kernel-fed, all CPUs).
+ * ZTE ZX279128S / ZX279127 watchdog driver.
  *
- * The watchdog register block at 0x800620 is banked per CPU (A9 private
- * timer PPI).  Feeding from a single timer only services the CPU that timer
- * runs on, leaving the other cores' banks to expire and hard-reset the SoC.
- * Every online CPU's bank must be serviced.
- *
- * Feeding runs from a delayed_work (process context): on_each_cpu() is not
- * legal from softirq/timer context.
- *
- * Parameters recovered from the stock kernel (Linux 4.1.25,
- * drivers/watchdog/wdt_zx.c) by disassembling the vendor vmlinux and by
- * reading `cat /proc/watchdog/ctrl` on a running stock system:
+ * MODELED AFTER THE STOCK DRIVER (Linux 4.1.25, drivers/watchdog/wdt_zx.c),
+ * reverse engineered from the vendor vmlinux and cross-checked with
+ * `cat /proc/watchdog/ctrl` on a running stock system:
  *
  *   clock:3906250 heartbeat:8 wdt_state:1 watchdog_lastfeed_tick:0xd751
  *
- *   hw_watchdog_enable():
- *       LOAD = clock * heartbeat - 1        (= 31249999 for heartbeat=8)
- *       CTRL = 0x7f09                       (enable + reset-on-expiry + ZTE bits)
- *   hw_watchdog_disable():
- *       LOCK=0x12345678, LOCK=0x87654321, CTRL=0, INTCLR=1, STATUS=1
+ * Stock parameters:
+ *   - watchdog tick = 3906250 Hz (1 GHz / 256), NOT 300 MHz.
+ *   - LOAD = clock * heartbeat - 1  (31249999 for heartbeat=8).
+ *   - CTRL enable = 0x7f09 (enable + reset-on-expiry + ZTE high bits).
+ *   - unlock: LOCK(+0x14)=0x12345678 then 0x87654321 before any write.
  *
- * The earlier 300 MHz assumption was WRONG: the actual watchdog tick is
- * 3.90625 MHz (1 GHz / 256).  A 300 MHz LOAD would give a ~13-minute timeout
- * instead of the intended 8-10 s, so the watchdog would effectively never
- * fire.  All timing below now uses the stock 3.90625 MHz clock.
+ * FEED CONTEXT: the stock driver feeds from a timer softirq via
+ * mod_timer(&timer, jiffies + 10) -- i.e. every 10 jiffies = 100 ms at
+ * HZ=100.  With heartbeat=8 s that is an 80x safety margin.  We mirror
+ * that here: a single struct timer_list feeds ONE global register block
+ * (the stock driver never calls on_each_cpu -- the watchdog block is
+ * serviced as a single unit, not per-core banked).  Feeding in softirq
+ * means NO on_each_cpu() (illegal from interrupt context) and NO sleeping.
  *
- * In addition to automatic feeding this driver exposes /proc/watchdog/ctrl
- * with the same four fields as the stock driver, plus write commands:
- *   feeddog          service every CPU immediately
- *   enable           re-arm every CPU
- *   disable          stop every CPU (stops the feed worker too)
- *   timeout <sec>    set heartbeat and re-arm
+ * /proc/watchdog/ctrl mirrors the stock four fields plus two diagnostics:
+ *   clock / heartbeat / wdt_state / watchdog_lastfeed_tick  (stock)
+ *   feed_count      cumulative feed count since boot
+ *   reboot_reason   reset-status register value (if configured in DTS)
+ *
+ * To make `cat /proc/watchdog/ctrl` a one-shot reset diagnostic, a board
+ * can provide the reset-status register via:
+ *   zte,reset-status-reg = <phys_addr offset mask>;
+ * The driver ioremaps phys_addr once and reports (value & mask) at each
+ * read.  If absent, reboot_reason reads "unavailable".
  */
 
 #include <linux/module.h>
@@ -40,11 +39,10 @@
 #include <linux/io.h>
 #include <linux/clk.h>
 #include <linux/of.h>
+#include <linux/of_address.h>
 #include <linux/slab.h>
-#include <linux/workqueue.h>
-#include <linux/delay.h>
+#include <linux/timer.h>
 #include <linux/jiffies.h>
-#include <linux/smp.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/mutex.h>
@@ -69,138 +67,82 @@
  * clock framework reports A9_PERIPH (500 MHz), which is not the watchdog
  * tick rate. */
 #define ZX_WDT_TICK_HZ			3906250UL
-/* Stock CTRL enable value (hw_watchdog_enable): bit0 enable, bit3
- * reset-on-expiry, plus the ZTE-defined high bits 0x7f00. */
+/* Stock CTRL enable value (hw_watchdog_enable). */
 #define ZX_WDT_ENABLE_CTRL		0x7f09UL
 #define ZX_WDT_LOAD_MAX			0xFFFFFF00UL
-#define ZX_WDT_FEED_INTERVAL_SEC	2
-#define ZX_WDT_HEARTBEAT_DEFAULT	10
-/* Diagnostic mode: re-write the disable flag this often so a late
- * re-enable (secondary CPU hotplug, another driver touching the TWD)
- * cannot bring reset-on-expiry back. */
-#define ZX_WDT_DISABLE_INTERVAL_SEC	2
+#define ZX_WDT_HEARTBEAT_DEFAULT	8
 
-/* A feed gap beyond this prints a stack trace as an early warning before
- * the watchdog would fire, so a reset leaves a clue about what blocked the
- * worker. */
-#define ZX_WDT_FEED_WARN_MS		3000
+/* Feed every 10 jiffies (100 ms at HZ=100), matching the stock mod_timer.
+ * With heartbeat=8 s this is an 80x margin. */
+#define ZX_WDT_FEED_JIFFIES		10
+
+/* Diagnostic mode (DTS: zte,wdt-disable): keep hammering CTRL=0 so a late
+ * re-enable cannot bring reset-on-expiry back.  Also driven by a timer. */
+#define ZX_WDT_DISABLE_JIFFIES		10
 
 struct zx_wdt {
 	void __iomem		*base;
 	struct clk		*clk;
-	struct delayed_work	feed_work;
+	struct timer_list	timer;
 	unsigned long		load;
 	unsigned int		heartbeat;
 	unsigned long		last_feed_jiffies;
+	unsigned long		feed_count;
 	unsigned int		state;		/* 0 = disabled, 1 = running */
+	bool			disable_mode;	/* zte,wdt-disable */
+
+	/* Optional reset-status register (zte,reset-status-reg) */
+	void __iomem		*reset_reg;
+	u32			reset_mask;
+
 	struct mutex		proc_lock;
 	struct proc_dir_entry	*proc_dir;
 };
 
-/* Arguments passed to the per-CPU feed callback. */
-struct zx_wdt_feed_arg {
-	void __iomem		*base;
-	unsigned long		load;
-};
-
 /*
- * Run on EVERY online CPU.  The watchdog registers are banked, so writing
- * the same virtual address from a different CPU accesses that CPU's own
- * copy of the registers.
+ * Feed the single global watchdog block.  Runs in softirq (timer callback):
+ * no sleeping, no on_each_cpu.  Mirrors stock hw_watchdog_reset "fast"
+ * path: unlock is not re-issued on every feed in the stock driver, but we
+ * keep it for safety -- it is pure register writes and safe in softirq.
  */
-static void zx_wdt_feed_cpu(void *info)
+static void zx_wdt_feed_regs(struct zx_wdt *wdt)
 {
-	struct zx_wdt_feed_arg *arg = info;
-	void __iomem *b = arg->base;
+	void __iomem *b = wdt->base;
 
-	/* Unlock (ZTE sequence) */
 	writel(ZX_WDT_UNLOCK1, b + ZX_WDT_LOCK);
 	writel(ZX_WDT_UNLOCK2, b + ZX_WDT_LOCK);
-	/* Disable, clear interrupt + status */
 	writel(0, b + ZX_WDT_CTRL);
 	writel(1, b + ZX_WDT_INTCLR);
 	writel(1, b + ZX_WDT_STATUS);
-	/* Reload timeout: stock formula = clock * heartbeat - 1 */
-	writel(arg->load, b + ZX_WDT_LOAD);
-	/* Re-enable with the stock CTRL value (reset-on-expiry + enable). */
+	writel(wdt->load, b + ZX_WDT_LOAD);
 	writel(ZX_WDT_ENABLE_CTRL, b + ZX_WDT_CTRL);
 }
 
-/*
- * Runs in process context (workqueue), so on_each_cpu() is legal here.
- * Re-arm the work after feeding to keep the watchdog serviced.
- */
-static void zx_wdt_feed_work(struct work_struct *work)
+static void zx_wdt_disable_regs(struct zx_wdt *wdt)
 {
-	struct zx_wdt *wdt = container_of(to_delayed_work(work),
-					  struct zx_wdt, feed_work);
-	struct zx_wdt_feed_arg arg = { .base = wdt->base, .load = wdt->load };
-	unsigned long elapsed = jiffies - wdt->last_feed_jiffies;
-	unsigned long value = readl(wdt->base + ZX_WDT_VALUE);
-
-	/* If this worker was stalled long enough that the watchdog may
-	 * expire, dump the stack so we can see what was running before a
-	 * possible reset. */
-	if (elapsed > msecs_to_jiffies(ZX_WDT_FEED_WARN_MS)) {
-		pr_crit("ZX279128S WDT: feed delayed %u ms; counter=0x%lx load=0x%lx\n",
-			jiffies_to_msecs(elapsed), value, wdt->load);
-		dump_stack();
-	}
-
-	wdt->last_feed_jiffies = jiffies;
-
-	/* Service every online CPU's bank, not just one CPU. */
-	on_each_cpu(zx_wdt_feed_cpu, &arg, 1);
-
-	queue_delayed_work(system_wq, &wdt->feed_work,
-			   HZ * ZX_WDT_FEED_INTERVAL_SEC);
-}
-
-/*
- * Diagnostic mode (DTS: zte,wdt-disable): switch the watchdog OFF on every
- * CPU bank and never feed it.  With reset-on-expiry gone, a kernel hang can
- * no longer "reboot" the board -- it would just freeze.  So if the board
- * still finds its way back to U-Boot with this build, the reset source is
- * hardware (power / thermal / PMIC / SoC), not the watchdog.
- */
-static void zx_wdt_disable_cpu(void *info)
-{
-	void __iomem *b = info;
+	void __iomem *b = wdt->base;
 
 	writel(ZX_WDT_UNLOCK1, b + ZX_WDT_LOCK);
 	writel(ZX_WDT_UNLOCK2, b + ZX_WDT_LOCK);
 	writel(0, b + ZX_WDT_CTRL);
 }
 
-/*
- * Diagnostic mode worker: periodically re-write CTRL=0 on every CPU bank.
- * Process context (workqueue) so on_each_cpu() is legal. Re-arming keeps
- * the TWD off even if something re-enables it after probe.
- */
-static void zx_wdt_disable_work(struct work_struct *work)
+/* Timer callback: process one feed (or one diagnostic disable) and re-arm.
+ * Runs in timer softirq context. */
+static void zx_wdt_timer_fn(struct timer_list *t)
 {
-	struct zx_wdt *wdt = container_of(to_delayed_work(work),
-					  struct zx_wdt, feed_work);
+	struct zx_wdt *wdt = from_timer(wdt, t, timer);
 
-	on_each_cpu(zx_wdt_disable_cpu, wdt->base, 1);
+	if (wdt->disable_mode) {
+		zx_wdt_disable_regs(wdt);
+	} else {
+		wdt->last_feed_jiffies = jiffies;
+		wdt->feed_count++;
+		zx_wdt_feed_regs(wdt);
+	}
 
-	queue_delayed_work(system_wq, &wdt->feed_work,
-			   HZ * ZX_WDT_DISABLE_INTERVAL_SEC);
-}
-
-struct zx_wdt_reg_arg {
-	void __iomem	*base;
-	const char	*tag;
-};
-
-/* Reads must run on the owning CPU: the registers are banked per core. */
-static void zx_wdt_reg_cpu(void *info)
-{
-	struct zx_wdt_reg_arg *arg = info;
-
-	pr_info("ZX279128S WDT: cpu%d %-6s CTRL=0x%x VALUE=0x%x\n",
-		smp_processor_id(), arg->tag,
-		readl(arg->base + ZX_WDT_CTRL), readl(arg->base + ZX_WDT_VALUE));
+	mod_timer(&wdt->timer, jiffies + (wdt->disable_mode ?
+			ZX_WDT_DISABLE_JIFFIES : ZX_WDT_FEED_JIFFIES));
 }
 
 /* ------------------------------------------------------------------ */
@@ -211,10 +153,21 @@ static int zx_wdt_proc_show(struct seq_file *m, void *v)
 {
 	struct zx_wdt *wdt = m->private;
 
+	mutex_lock(&wdt->proc_lock);
 	seq_printf(m,
-		   "clock:%u\nheartbeat:%u\nwdt_state:%d\nwatchdog_lastfeed_tick:0x%lx\n",
+		   "clock:%u\n"
+		   "heartbeat:%u\n"
+		   "wdt_state:%d\n"
+		   "watchdog_lastfeed_tick:0x%lx\n"
+		   "feed_count:%lu\n"
+		   "reboot_reason:",
 		   ZX_WDT_TICK_HZ, wdt->heartbeat, wdt->state,
-		   wdt->last_feed_jiffies);
+		   wdt->last_feed_jiffies, wdt->feed_count);
+	if (wdt->reset_reg)
+		seq_printf(m, "0x%x\n", readl(wdt->reset_reg) & wdt->reset_mask);
+	else
+		seq_puts(m, "unavailable\n");
+	mutex_unlock(&wdt->proc_lock);
 	return 0;
 }
 
@@ -228,7 +181,6 @@ static ssize_t zx_wdt_proc_write(struct file *file, const char __user *buf,
 {
 	struct seq_file *sf = file->private_data;
 	struct zx_wdt *wdt = sf->private;
-	struct zx_wdt_feed_arg arg;
 	char kbuf[64];
 	size_t len = min(count, sizeof(kbuf) - 1);
 	unsigned int val;
@@ -237,26 +189,21 @@ static ssize_t zx_wdt_proc_write(struct file *file, const char __user *buf,
 	if (copy_from_user(kbuf, buf, len))
 		return -EFAULT;
 	kbuf[len] = '\0';
-	/* Trim a trailing newline from `echo`. */
 	while (len && (kbuf[len - 1] == '\n' || kbuf[len - 1] == '\r'))
 		kbuf[--len] = '\0';
-
-	arg.base = wdt->base;
-	arg.load = wdt->load;
 
 	mutex_lock(&wdt->proc_lock);
 
 	if (!strncmp(kbuf, "feeddog", 7) || !strncmp(kbuf, "enable", 6)) {
+		wdt->disable_mode = false;
 		wdt->last_feed_jiffies = jiffies;
-		on_each_cpu(zx_wdt_feed_cpu, &arg, 1);
+		wdt->feed_count++;
+		zx_wdt_feed_regs(wdt);
 		wdt->state = 1;
-		/* queue_delayed_work() is a no-op for an already-pending work,
-		 * and re-arms it if an earlier "disable" cancelled it. */
-		queue_delayed_work(system_wq, &wdt->feed_work,
-				   HZ * ZX_WDT_FEED_INTERVAL_SEC);
+		mod_timer(&wdt->timer, jiffies + ZX_WDT_FEED_JIFFIES);
 	} else if (!strncmp(kbuf, "disable", 7)) {
-		cancel_delayed_work_sync(&wdt->feed_work);
-		on_each_cpu(zx_wdt_disable_cpu, wdt->base, 1);
+		del_timer_sync(&wdt->timer);
+		zx_wdt_disable_regs(wdt);
 		wdt->state = 0;
 	} else if (!strncmp(kbuf, "timeout", 7)) {
 		/* Accept "timeout 8" and "timeout=8". */
@@ -270,10 +217,11 @@ static ssize_t zx_wdt_proc_write(struct file *file, const char __user *buf,
 		}
 		wdt->heartbeat = val;
 		wdt->load = ZX_WDT_TICK_HZ * val - 1;
-		arg.load = wdt->load;
 		wdt->last_feed_jiffies = jiffies;
-		on_each_cpu(zx_wdt_feed_cpu, &arg, 1);
+		wdt->feed_count++;
+		zx_wdt_feed_regs(wdt);
 		wdt->state = 1;
+		mod_timer(&wdt->timer, jiffies + ZX_WDT_FEED_JIFFIES);
 	} else {
 		mutex_unlock(&wdt->proc_lock);
 		return -EINVAL;
@@ -312,10 +260,36 @@ static void zx_wdt_proc_exit(struct zx_wdt *wdt)
 
 /* ------------------------------------------------------------------ */
 
+/* Optional reset-status register: zte,reset-status-reg = <phys offset mask>;
+ * phys is an absolute physical address (e.g. 0x94000000). */
+static void zx_wdt_reset_reg_init(struct zx_wdt *wdt, struct device *dev)
+{
+	struct device_node *np = dev->of_node;
+	const __be32 *p;
+	u32 cells[3];
+
+	p = of_get_property(np, "zte,reset-status-reg", NULL);
+	if (!p)
+		return;
+	if (of_property_read_u32_array(np, "zte,reset-status-reg",
+				       cells, ARRAY_SIZE(cells))) {
+		dev_warn(dev, "bad zte,reset-status-reg, ignoring\n");
+		return;
+	}
+	wdt->reset_reg = ioremap(cells[0] + cells[1], sizeof(u32));
+	if (!wdt->reset_reg) {
+		dev_warn(dev, "cannot map reset-status reg 0x%x\n",
+			 cells[0] + cells[1]);
+		return;
+	}
+	wdt->reset_mask = cells[2] ? cells[2] : 0xffffffff;
+	dev_info(dev, "reset-status reg at 0x%x mask 0x%x\n",
+		 cells[0] + cells[1], wdt->reset_mask);
+}
+
 static int zx_wdt_probe(struct platform_device *pdev)
 {
 	struct zx_wdt *wdt;
-	struct zx_wdt_feed_arg arg;
 	struct resource *res;
 	unsigned long reported_rate = 0;
 	int ret;
@@ -338,43 +312,27 @@ static int zx_wdt_probe(struct platform_device *pdev)
 			reported_rate = clk_get_rate(wdt->clk);
 	}
 
+	zx_wdt_reset_reg_init(wdt, &pdev->dev);
 	platform_set_drvdata(pdev, wdt);
 	zx_wdt_proc_init(wdt);
+	timer_setup(&wdt->timer, zx_wdt_timer_fn, 0);
 
 	if (of_property_read_bool(pdev->dev.of_node, "zte,wdt-disable")) {
-		struct zx_wdt_reg_arg reg = { .base = wdt->base, .tag = "before" };
-
+		wdt->disable_mode = true;
 		wdt->heartbeat = 0;
 		wdt->state = 0;
-		on_each_cpu(zx_wdt_reg_cpu, &reg, 1);
-		on_each_cpu(zx_wdt_disable_cpu, wdt->base, 1);
-		/* 200 ms at 3.90625 MHz would move VALUE by ~781250: if the
-		 * "after" read equals the "before" read the counter is really
-		 * stopped and no watchdog reset can occur any more. */
-		msleep(200);
-		reg.tag = "after";
-		on_each_cpu(zx_wdt_reg_cpu, &reg, 1);
-
-		/* Keep hammering CTRL=0 every few seconds. If any later code
-		 * re-arms the TWD (secondary CPU hotplug, another driver), the
-		 * next pass switches it straight back off before it can expire. */
-		INIT_DELAYED_WORK(&wdt->feed_work, zx_wdt_disable_work);
-		queue_delayed_work(system_wq, &wdt->feed_work,
-				   HZ * ZX_WDT_DISABLE_INTERVAL_SEC);
-
+		zx_wdt_disable_regs(wdt);
+		mod_timer(&wdt->timer, jiffies + ZX_WDT_DISABLE_JIFFIES);
 		dev_info(&pdev->dev,
-			"watchdog DISABLED (diagnostic build): no feed, reset-on-expiry off, "
-			"CTRL=0 re-written every %ds on all CPUs\n",
-			ZX_WDT_DISABLE_INTERVAL_SEC);
+			"watchdog DISABLED (diagnostic): CTRL=0 re-written every %d jiffies\n",
+			ZX_WDT_DISABLE_JIFFIES);
 		return 0;
 	}
 
 	wdt->heartbeat = ZX_WDT_HEARTBEAT_DEFAULT;
 	of_property_read_u32(pdev->dev.of_node, "heartbeat", &wdt->heartbeat);
 
-	/* Clamp BEFORE the multiply: heartbeat comes from DTS and a 32-bit
-	 * multiply would itself overflow before the check could catch it.
-	 * LOAD_MAX/TICK_HZ ~= 1101 s at 3.90625 MHz. */
+	/* Clamp BEFORE the multiply: LOAD_MAX/TICK_HZ ~= 1101 s. */
 	if (wdt->heartbeat > ZX_WDT_LOAD_MAX / ZX_WDT_TICK_HZ) {
 		dev_warn(&pdev->dev, "heartbeat %us exceeds 32-bit LOAD, clamp to %lus\n",
 			 wdt->heartbeat, ZX_WDT_LOAD_MAX / ZX_WDT_TICK_HZ);
@@ -383,24 +341,16 @@ static int zx_wdt_probe(struct platform_device *pdev)
 	wdt->load = ZX_WDT_TICK_HZ * wdt->heartbeat - 1;
 	wdt->state = 1;
 
-	INIT_DELAYED_WORK(&wdt->feed_work, zx_wdt_feed_work);
-
-	/* Arm every CPU immediately so any U-Boot timeout is superseded.
-	 * probe() runs in process context, so on_each_cpu() is safe here. */
+	/* Arm immediately, then let the timer keep it fed in softirq. */
 	wdt->last_feed_jiffies = jiffies;
-	arg.base = wdt->base;
-	arg.load = wdt->load;
-	on_each_cpu(zx_wdt_feed_cpu, &arg, 1);
-	queue_delayed_work(system_wq, &wdt->feed_work,
-			   HZ * ZX_WDT_FEED_INTERVAL_SEC);
+	zx_wdt_feed_regs(wdt);
+	mod_timer(&wdt->timer, jiffies + ZX_WDT_FEED_JIFFIES);
 
 	dev_info(&pdev->dev,
-		 "ZX279128S watchdog: load=0x%lx (%lu Hz * %us - 1 = %lus), "
-		 "clk reports %luHz, feed every %ds on all CPUs, "
-		 "CTRL=0x%lx\n",
-		 wdt->load, ZX_WDT_TICK_HZ, wdt->heartbeat,
-		 wdt->load / ZX_WDT_TICK_HZ, reported_rate,
-		 ZX_WDT_FEED_INTERVAL_SEC, ZX_WDT_ENABLE_CTRL);
+		 "ZX279128S watchdog: load=0x%lx (%lu Hz * %us - 1), "
+		 "clk reports %luHz, feed every %d jiffies (80x margin), CTRL=0x%lx\n",
+		 wdt->load, ZX_WDT_TICK_HZ, wdt->heartbeat, reported_rate,
+		 ZX_WDT_FEED_JIFFIES, ZX_WDT_ENABLE_CTRL);
 	return 0;
 }
 
@@ -408,9 +358,10 @@ static void zx_wdt_remove(struct platform_device *pdev)
 {
 	struct zx_wdt *wdt = platform_get_drvdata(pdev);
 
-	/* Both normal and diagnostic builds run a delayed work. */
-	cancel_delayed_work_sync(&wdt->feed_work);
+	del_timer_sync(&wdt->timer);
 	zx_wdt_proc_exit(wdt);
+	if (wdt->reset_reg)
+		iounmap(wdt->reset_reg);
 	if (!IS_ERR(wdt->clk))
 		clk_disable_unprepare(wdt->clk);
 }
@@ -431,5 +382,5 @@ static struct platform_driver zx_wdt_driver = {
 };
 builtin_platform_driver(zx_wdt_driver);
 
-MODULE_DESCRIPTION("ZTE ZX279128S watchdog (kernel-fed, all CPUs)");
+MODULE_DESCRIPTION("ZTE ZX279128S watchdog (stock-timed, softirq-fed)");
 MODULE_LICENSE("GPL");
