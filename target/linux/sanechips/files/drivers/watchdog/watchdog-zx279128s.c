@@ -22,16 +22,9 @@
  * serviced as a single unit, not per-core banked).  Feeding in softirq
  * means NO on_each_cpu() (illegal from interrupt context) and NO sleeping.
  *
- * /proc/watchdog/ctrl mirrors the stock four fields plus two diagnostics:
+ * /proc/watchdog/ctrl mirrors the stock four fields plus one diagnostic:
  *   clock / heartbeat / wdt_state / watchdog_lastfeed_tick  (stock)
  *   feed_count      cumulative feed count since boot
- *   reboot_reason   reset-status register value (if configured in DTS)
- *
- * To make `cat /proc/watchdog/ctrl` a one-shot reset diagnostic, a board
- * can provide the reset-status register via:
- *   zte,reset-status-reg = <phys_addr offset mask>;
- * The driver ioremaps phys_addr once and reports (value & mask) at each
- * read.  If absent, reboot_reason reads "unavailable".
  */
 
 #include <linux/module.h>
@@ -39,7 +32,6 @@
 #include <linux/io.h>
 #include <linux/clk.h>
 #include <linux/of.h>
-#include <linux/of_address.h>
 #include <linux/slab.h>
 #include <linux/timer.h>
 #include <linux/jiffies.h>
@@ -90,10 +82,6 @@ struct zx_wdt {
 	unsigned long		feed_count;
 	unsigned int		state;		/* 0 = disabled, 1 = running */
 	bool			disable_mode;	/* zte,wdt-disable */
-
-	/* Optional reset-status register (zte,reset-status-reg) */
-	void __iomem		*reset_reg;
-	u32			reset_mask;
 
 	struct mutex		proc_lock;
 	struct proc_dir_entry	*proc_dir;
@@ -159,14 +147,9 @@ static int zx_wdt_proc_show(struct seq_file *m, void *v)
 		   "heartbeat:%u\n"
 		   "wdt_state:%d\n"
 		   "watchdog_lastfeed_tick:0x%lx\n"
-		   "feed_count:%lu\n"
-		   "reboot_reason:",
+		   "feed_count:%lu\n",
 		   ZX_WDT_TICK_HZ, wdt->heartbeat, wdt->state,
 		   wdt->last_feed_jiffies, wdt->feed_count);
-	if (wdt->reset_reg)
-		seq_printf(m, "0x%x\n", readl(wdt->reset_reg) & wdt->reset_mask);
-	else
-		seq_puts(m, "unavailable\n");
 	mutex_unlock(&wdt->proc_lock);
 	return 0;
 }
@@ -260,33 +243,6 @@ static void zx_wdt_proc_exit(struct zx_wdt *wdt)
 
 /* ------------------------------------------------------------------ */
 
-/* Optional reset-status register: zte,reset-status-reg = <phys offset mask>;
- * phys is an absolute physical address (e.g. 0x94000000). */
-static void zx_wdt_reset_reg_init(struct zx_wdt *wdt, struct device *dev)
-{
-	struct device_node *np = dev->of_node;
-	const __be32 *p;
-	u32 cells[3];
-
-	p = of_get_property(np, "zte,reset-status-reg", NULL);
-	if (!p)
-		return;
-	if (of_property_read_u32_array(np, "zte,reset-status-reg",
-				       cells, ARRAY_SIZE(cells))) {
-		dev_warn(dev, "bad zte,reset-status-reg, ignoring\n");
-		return;
-	}
-	wdt->reset_reg = ioremap(cells[0] + cells[1], sizeof(u32));
-	if (!wdt->reset_reg) {
-		dev_warn(dev, "cannot map reset-status reg 0x%x\n",
-			 cells[0] + cells[1]);
-		return;
-	}
-	wdt->reset_mask = cells[2] ? cells[2] : 0xffffffff;
-	dev_info(dev, "reset-status reg at 0x%x mask 0x%x\n",
-		 cells[0] + cells[1], wdt->reset_mask);
-}
-
 static int zx_wdt_probe(struct platform_device *pdev)
 {
 	struct zx_wdt *wdt;
@@ -312,7 +268,6 @@ static int zx_wdt_probe(struct platform_device *pdev)
 			reported_rate = clk_get_rate(wdt->clk);
 	}
 
-	zx_wdt_reset_reg_init(wdt, &pdev->dev);
 	platform_set_drvdata(pdev, wdt);
 	zx_wdt_proc_init(wdt);
 	timer_setup(&wdt->timer, zx_wdt_timer_fn, 0);
@@ -360,8 +315,6 @@ static void zx_wdt_remove(struct platform_device *pdev)
 
 	del_timer_sync(&wdt->timer);
 	zx_wdt_proc_exit(wdt);
-	if (wdt->reset_reg)
-		iounmap(wdt->reset_reg);
 	if (!IS_ERR(wdt->clk))
 		clk_disable_unprepare(wdt->clk);
 }
