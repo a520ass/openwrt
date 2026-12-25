@@ -6,7 +6,7 @@
 # collection can never erase it (the old single-partition layout did).
 # Runs at START=05, before /sbin/kmodloader (in boot, START=10) loads the
 # mt76 modules. Idempotent: only runs when the raw area is empty.
-# Board-gated: only zte,zxhn-gm630 and zte,f673av9a have this dual-band
+# Board-gated: only zte,zxhn-gm630 and zte,zxhn-f673av9a have this dual-band
 # MT7603 + MT7613/7663 card with calibration in the JFFS2 "wlan-fs" partition.
 
 START=05
@@ -33,7 +33,7 @@ wlan_caldata() {
 	. /lib/functions.sh
 	board=$(board_name)
 	case "$board" in
-	zte,zxhn-gm630|zte,f673av9a) ;;
+	zte,zxhn-gm630|zte,zxhn-f673av9a) ;;
 	*)
 		return 0
 		;;

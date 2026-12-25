@@ -359,9 +359,91 @@ zte_spi_ubi_do_upgrade() {
 	nand_do_upgrade "$tar_file"
 }
 
-f673av9a_check_image() { zte_spi_ubi_check_image "$1" zte_f673av9a; }
+# --- ZTE ZXHN F673AV9A (ZX27912x, 256 MiB SPI-NAND): 大分区 nand-ubi。
+# kernel 是 0x1a00000 上的裸 FIT(.itb)（U-Boot 侧 bootm <addr>#config-1，
+# 配置名由镜像里的 ITS 给出），rootfs 在 0x2a00000 起的同一个动态 UBI 里：
+# ubi0:rootfs（squashfs，ubiblock 挂载）+ ubi0:rootfs_data（ubifs 覆盖层）。
+# 原厂 kernel2/osgi1/osgi2/plugin_data 已并进这个 UBI，所以这里既没有
+# ZTE 0x140/gen-B 头，也没有 JFFS2 内核槽，走标准 nand_do_upgrade。
+# 注意下面的 ZTE_SPI_* / zte_spi_ubi_* 只剩 F653GV9 在用。
+F673_KERNPART="kernel"
+F673_UBIPART="ubi"
+F673_KERNEL_MAX=$((0x1000000))	# kernel 分区 16 MiB
+
+f673_initramfs_prepare() {
+	# 从 initramfs 首次刷写/恢复时，ubi 分区里可能还是原厂
+	# kernel2/osgi1/osgi2/plugin_data 的裸数据（或一个旧 UBI），先整块
+	# ubiformat，让 nand_upgrade_prepare_ubi() 从干净的容器开始建卷。
+	# 已运行在新系统上（rootfs_type="ubi"）时不动，交给它原地重建卷。
+	[ "$(rootfs_type)" = "tmpfs" ] || return 0
+
+	local mtdnum="$(find_mtd_index "$F673_UBIPART")"
+	[ -n "$mtdnum" ] || {
+		echo "unable to find mtd partition $F673_UBIPART"
+		return 1
+	}
+
+	ubidetach -m "$mtdnum" 2>/dev/null || :
+	ubiformat "/dev/mtd$mtdnum" -y || {
+		echo "failed to format $F673_UBIPART"
+		return 1
+	}
+	return 0
+}
+
+f673_check_image() {
+	local tar_file="$1" board_dir magic ksz fs
+
+	[ "$#" -eq 1 ] || return 1
+
+	# Verifies tar/CONTROL structure and that root is a known type.
+	nand_do_platform_check zte_zxhn-f673av9a "$tar_file" || return 1
+
+	board_dir="$(tar tf "$tar_file" | grep -m 1 '^sysupgrade-.*/$')"
+	board_dir="${board_dir%/}"
+
+	# kernel 必须是 FIT/ITB（0xd00dfeed 魔数），U-Boot 直接 bootm
+	magic="$(tar xOf "$tar_file" "$board_dir/kernel" 2>/dev/null | \
+		dd bs=4 count=1 2>/dev/null | hexdump -v -e '4/1 "%02x"')"
+	[ "$magic" = "d00dfeed" ] || {
+		echo "Invalid image: kernel is not a FIT (.itb)"
+		return 1
+	}
+
+	ksz="$( (tar xOf "$tar_file" "$board_dir/kernel" 2>/dev/null | wc -c) 2>/dev/null )"
+	case "$ksz" in
+	""|*[!0-9]*) ksz=0 ;;
+	esac
+	if [ "$ksz" -le 0 ] || [ "$ksz" -gt "$F673_KERNEL_MAX" ]; then
+		echo "Invalid image: kernel FIT is $ksz bytes, kernel partition is $F673_KERNEL_MAX"
+		return 1
+	fi
+
+	# root 必须是 squashfs（写进 UBI 的 rootfs 卷）
+	fs="$(identify_tar "$tar_file" cat "$board_dir/root")"
+	[ "$fs" = "squashfs" ] || {
+		echo "Invalid image: expected squashfs for the UBI rootfs volume"
+		return 1
+	}
+	return 0
+}
+
+f673_do_upgrade() {
+	local tar_file="$1"
+
+	f673_check_image "$tar_file" || nand_do_upgrade_failed
+	f673_initramfs_prepare || nand_do_upgrade_failed
+
+	CI_KERNPART="$F673_KERNPART"
+	CI_UBIPART="$F673_UBIPART"
+	CI_ROOTPART="rootfs"
+
+	nand_do_upgrade "$tar_file"
+}
+
+zxhn_f673av9a_check_image() { f673_check_image "$1"; }
 f653gv9_check_image()  { zte_spi_ubi_check_image "$1" zte_f653gv9; }
-f673av9a_do_upgrade()  { zte_spi_ubi_do_upgrade "$1" zte_f673av9a; }
+zxhn_f673av9a_do_upgrade()  { f673_do_upgrade "$1"; }
 f653gv9_do_upgrade()   { zte_spi_ubi_do_upgrade "$1" zte_f653gv9; }
 
 platform_check_image() {
@@ -376,8 +458,8 @@ platform_check_image() {
 		gm630_check_image "$1"
 		return $?
 		;;
-	zte,f673av9a)
-		f673av9a_check_image "$1"
+	zte,zxhn-f673av9a)
+		zxhn_f673av9a_check_image "$1"
 		return $?
 		;;
 	zte,f653gv9)
@@ -399,8 +481,8 @@ platform_do_upgrade() {
 	zte,zxhn-gm630)
 		gm630_do_upgrade "$1"
 		;;
-	zte,f673av9a)
-		f673av9a_do_upgrade "$1"
+	zte,zxhn-f673av9a)
+		zxhn_f673av9a_do_upgrade "$1"
 		;;
 	zte,f653gv9)
 		f653gv9_do_upgrade "$1"
