@@ -45,7 +45,7 @@
 #include <dt-bindings/gpio/gpio.h>
 
 / {
-	model = "ZTE F653GV9";
+	model = "ZTE ZXHN F653GV9";
 	/*
 	 * The trailing "zte,zx279128s" is REQUIRED: the only DT_MACHINE_START
 	 * in arch/arm/mach-zte/zx279128s.c matches .dt_compat = "zte,zx279128s".
@@ -55,7 +55,7 @@
 	 * SoC nodes (gmac/dwc3/dwc2/pcie-phy/...) bind via their own node-level
 	 * compatibles inherited from zx279128s.dtsi, not via this list.
 	 */
-	compatible = "zte,f653gv9", "zte,zx279127", "zte,zx279128s";
+	compatible = "zte,zxhn-f653gv9", "zte,zx279127", "zte,zx279128s";
 
 	aliases {
 		ethernet0 = &gmac;
@@ -70,12 +70,15 @@
 		 * configfile=zxic_pubconfig.bcb), so saveenv does not stick.
 		 * bootargs-override (CONFIG_CMDLINE_OVERRIDE, patch 901) fully
 		 * replaces the bootloader cmdline -- only for this board.
-		 * Boot the squashfs "rootfs" UBI volume on "ubi_data": UBI maps
-		 * that volume to /dev/ubiblock0_0 (CONFIG_MTD_ROOTFS_ROOT_DEV is
-		 * not set here, so the root device must be explicit). earlycon
-		 * is appended from CONFIG_CMDLINE (EXTEND).
+		 *
+		 * 大分区 nand-ubi：kernel 是 0x1a00000 上的裸 FIT（U-Boot
+		 * bootm 进去的 FDT 也来自这个 FIT），rootfs 在 0x2a00000 起的
+		 * 动态 UBI 里：ubi0:rootfs（squashfs，ubiblock 挂载）+
+		 * ubi0:rootfs_data（ubifs 覆盖层）。分区带 compatible =
+		 * "linux,ubi"，UBI 按分区名自动附加，所以不需要 ubi.mtd=。
+		 * earlycon 仍由 CONFIG_CMDLINE（EXTEND）追加。
 		 */
-		bootargs-override = "console=ttyAMA0,115200n8 ubi.mtd=ubi_data ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
+		bootargs-override = "console=ttyAMA0,115200n8 ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
 	};
 
 	memory@40000000 {
@@ -116,10 +119,13 @@
 			 *   mtd9  osgi1          0x5a00000..0x8c00000
 			 *   mtd10 osgi2          0x8c00000..0xbe00000
 			 *   mtd11 plugin_data    0xbe00000..0xff00000
-			 *   mtd12 rootfs         JFFS2 embedded in kernel1/kernel2
-			 * Stock rootfs is a JFFS2 image inside the kernel slot, so it
-			 * is not a separate physical region. OpenWrt uses the kernel1
-			 * slot (0x1a00000) as its firmware partition.
+			 *
+			 * OpenWrt 大分区 nand-ubi（照 a520ass/ZWRT 的 F7015MV3 模板）：
+			 * kernel2/osgi1/osgi2/plugin_data 全部回收，kernel 只占 16 MiB
+			 * 的裸 FIT，其余 213 MiB 做成一个动态 UBI：
+			 *   kernel       0x1a00000..0x2a00000  (16 MiB, bare FIT)
+			 *   ubi          0x2a00000..0xff00000  (213 MiB, squashfs+overlay)
+			 *   bbt_reserved 0xff00000..0x10000000 (1 MiB, NAND BBT)
 			 */
 			partition@0 {
 				label = "u-boot";
@@ -155,31 +161,29 @@
 				reg = <0x1600000 0x0400000>;
 			};
 
+			/* 裸 FIT(.itb)，U-Boot bootm <addr>#config-1；不再有 ZTE 头
+			 * 和 JFFS2 0uImage 卷。16 MiB 是 IMAGE_SIZE 里给 kernel 的
+			 * 上限，platform.sh 同样按这个值校验 sysupgrade 包。 */
 			partition@1a00000 {
-				label = "kernel1";
-				reg = <0x1a00000 0x02000000>;
+				label = "kernel";
+				reg = <0x1a00000 0x01000000>;
 			};
 
-			partition@3a00000 {
-				label = "kernel2";
-				reg = <0x3a00000 0x02000000>;
+			/* 容器由 ubinize 生成（UBINIZE_OPTS := -E 5）；compatible =
+			 * "linux,ubi" 让内核按分区名直接附加，bootargs 无需 ubi.mtd=。
+			 * 里面两个卷：rootfs（squashfs，ubiblock 只读挂载）+
+			 * rootfs_data（ubifs 覆盖层，首次启动由 fstools 扩满）。 */
+			partition@2a00000 {
+				label = "ubi";
+				reg = <0x2a00000 0x0d500000>;
+				compatible = "linux,ubi";
 			};
 
-			partition@5a00000 {
-				label = "osgi1";
-				reg = <0x5a00000 0x03200000>;
-			};
-
-			partition@8c00000 {
-				label = "osgi2";
-				reg = <0x8c00000 0x03200000>;
-			};
-
-			/* 原为 plugin_data 65 MiB; UBI container for OpenWrt
-			 * (volumes: rootfs squashfs + rootfs_data overlay). */
-			partition@be00000 {
-				label = "ubi_data";
-				reg = <0xbe00000 0x04100000>;
+			/* 最后 1 MiB 留给 NAND 的坏块表（BBT），不划给 UBI。 */
+			partition@ff00000 {
+				label = "bbt_reserved";
+				reg = <0xff00000 0x0100000>;
+				read-only;
 			};
 		};
 	};
