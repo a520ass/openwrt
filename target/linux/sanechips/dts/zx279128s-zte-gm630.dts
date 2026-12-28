@@ -528,14 +528,25 @@
 	dma-coherent;
 	status = "okay";
 
-	/* MT7613AEN / MT7663 5 GHz on pcie0 (domain 0): per-unit calibration
-	 * copied at first boot from stock JFFS2 "wlan-fs" into "wlan-cal" at
-	 * offset 0x200. mt76 reads it via mediatek,mtd-eeprom -> per-device
-	 * data AND per-device MAC. */
-	wifi@0,0 {
-		compatible = "mediatek,mt76";
-		reg = <0x0000 0 0 0 0>;
-		mediatek,mtd-eeprom = <&wlan_cal_part 0x200>;
+	/* PCI-to-PCI bridge representing bus 0 -> bus 1; mt76's OF node must be
+	 * a child of the bridge matching 00:00.0 so that the card at 01:00.0
+	 * inherits mediatek,mtd-eeprom (see ZWRT zx279128s-zte-zxhn-z500.dts). */
+	pcie@0,0 {
+		device_type = "pci";
+		reg = <0 0 0 0 0>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		ranges;
+
+		/* MT7613AEN / MT7663 5 GHz on pcie0 (domain 0): per-unit calibration
+		 * copied at first boot from stock JFFS2 "wlan-fs" into "wlan-cal" at
+		 * offset 0x200. mt76 reads it via mediatek,mtd-eeprom -> per-device
+		 * data AND per-device MAC. */
+		wifi@0,0 {
+			compatible = "mediatek,mt76";
+			reg = <0x0000 0 0 0 0>;
+			mediatek,mtd-eeprom = <&wlan_cal_part 0x200>;
+		};
 	};
 };
 
@@ -546,14 +557,22 @@
 	dma-coherent;
 	status = "okay";
 
-	/* MT7603EN 2.4 GHz on pcie1 (domain 1): each unit's own calibration is
-	 * copied at first boot by 05-wlan-caldata from the stock JFFS2 "wlan-fs"
-	 * partition into the dedicated "wlan-cal" partition at offset 0x0.
-	 * Fixes both "Invalid MAC address" and TX power. */
-	wifi@0,0 {
-		compatible = "mediatek,mt76";
-		reg = <0x0000 0 0 0 0>;
-		mediatek,mtd-eeprom = <&wlan_cal_part 0x0>;
+	pcie@0,0 {
+		device_type = "pci";
+		reg = <0 0 0 0 0>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		ranges;
+
+		/* MT7603EN 2.4 GHz on pcie1 (domain 1): each unit's own calibration is
+		 * copied at first boot by 05-wlan-caldata from the stock JFFS2 "wlan-fs"
+		 * partition into the dedicated "wlan-cal" partition at offset 0x0.
+		 * Fixes both "Invalid MAC address" and TX power. */
+		wifi@0,0 {
+			compatible = "mediatek,mt76";
+			reg = <0x0000 0 0 0 0>;
+			mediatek,mtd-eeprom = <&wlan_cal_part 0x0>;
+		};
 	};
 };
 
