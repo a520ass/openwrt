@@ -237,17 +237,23 @@ wlan_caldata() {
 		return 0
 	fi
 
-	# Idempotency: skip when both EEPROMs have valid magic AND a real
-	# per-unit MAC (not the shared MediaTek template). Both boards patch
-	# their WiFi MACs into the EEPROMs now, so a previous migration that
-	# wrote the template MAC (because paramtag was unavailable) gets
-	# re-patched on the next boot.
-	got5g=$(dd if="$mtd_cal" bs=1 skip=$((RAW_5G)) count=2 2>/dev/null | hexdump -v -e '2/1 "%02x"')
-	got24=$(dd if="$mtd_cal" bs=1 skip=$((RAW_24)) count=2 2>/dev/null | hexdump -v -e '2/1 "%02x"')
-	if [ "$got5g" = "$MAGIC_5G" ] && [ "$got24" = "$MAGIC_24" ]; then
-		cur5g=$(dd if="$mtd_cal" bs=1 skip=$((RAW_5G + 4)) count=6 2>/dev/null | hexdump -v -e '6/1 "%02x"')
-		cur24=$(dd if="$mtd_cal" bs=1 skip=$((RAW_24 + 4)) count=6 2>/dev/null | hexdump -v -e '6/1 "%02x"')
-		valid_mac "$cur5g" && valid_mac "$cur24" && return 0
+	# Idempotency: read the whole first page in ONE mtd_read so on-die ECC
+	# is checked too, then verify both EEPROM magics and real per-unit MACs.
+	# A page programmed byte-by-byte by the old script has corrupt OOB ECC
+	# (magic/MAC still read back, but mt76's 1024B read hits -EBADMSG), so
+	# a failed/short page read forces a clean single-shot rewrite below.
+	dir=/tmp/wlan-caldata
+	mkdir -p "$dir"
+	page_chk=$dir/wlan-cal-chk.bin
+	dd if="$mtd_cal" of="$page_chk" bs=2048 count=1 2>/dev/null
+	if [ "$(wc -c < "$page_chk" 2>/dev/null)" = "2048" ]; then
+		got5g=$(dd if="$page_chk" bs=1 skip=$((RAW_5G)) count=2 2>/dev/null | hexdump -v -e '2/1 "%02x"')
+		got24=$(dd if="$page_chk" bs=1 skip=$((RAW_24)) count=2 2>/dev/null | hexdump -v -e '2/1 "%02x"')
+		if [ "$got5g" = "$MAGIC_5G" ] && [ "$got24" = "$MAGIC_24" ]; then
+			cur5g=$(dd if="$page_chk" bs=1 skip=$((RAW_5G + 4)) count=6 2>/dev/null | hexdump -v -e '6/1 "%02x"')
+			cur24=$(dd if="$page_chk" bs=1 skip=$((RAW_24 + 4)) count=6 2>/dev/null | hexdump -v -e '6/1 "%02x"')
+			valid_mac "$cur5g" && valid_mac "$cur24" && { rm -rf "$dir"; return 0; }
+		fi
 	fi
 
 	# Extract the per-unit files from the stock JFFS2 image on wlan-fs.
@@ -297,12 +303,19 @@ wlan_caldata() {
 	valid_mac "$mac24" && patch_mac "$m24" "$mac24"
 	valid_mac "$mac5g" && patch_mac "$m5g" "$mac5g"
 
-	# wlan-cal is a single erase block: erase it once, then write both
-	# EEPROMs at byte offsets inside it. Use dd on the MTD char device
-	# (conv=notrunc, byte seek) so the exact offset is unambiguous.
+	# Build one 2048-byte page image (2.4G @0x0, 5G @0x200, rest 0xff) in
+	# /tmp and program it in a SINGLE mtd_write. SPI-NAND on-die ECC computes
+	# parity per page on program; writing byte-by-byte with `dd bs=1` to the
+	# MTD char device re-programs the same page thousands of times and
+	# corrupts the OOB ECC parity. Data bytes still read back (magic/MAC OK)
+	# but mt76's mtd_read() fails with -EBADMSG (-74) on the ECC check.
+	page_img=$dir/wlan-cal-page.bin
+	dd if=/dev/zero of="$page_img" bs=1 count=2048 2>/dev/null
+	tr '\000' '\377' < "$page_img" > "$page_img.tmp" && mv "$page_img.tmp" "$page_img"
+	dd if="$m24" of="$page_img" bs=1 seek=$((RAW_24)) conv=notrunc 2>/dev/null
+	dd if="$m5g" of="$page_img" bs=1 seek=$((RAW_5G)) conv=notrunc 2>/dev/null
 	flash_erase "$mtd_cal" 0 1 2>/dev/null
-	dd if="$m24" of="$mtd_cal" bs=1 seek=$((RAW_24)) conv=notrunc 2>/dev/null
-	dd if="$m5g" of="$mtd_cal" bs=1 seek=$((RAW_5G)) conv=notrunc 2>/dev/null
+	dd if="$page_img" of="$mtd_cal" bs=2048 count=1 2>/dev/null
 
 	# Verify
 	got5g=$(dd if="$mtd_cal" bs=1 skip=$((RAW_5G)) count=2 2>/dev/null | hexdump -v -e '2/1 "%02x"')
