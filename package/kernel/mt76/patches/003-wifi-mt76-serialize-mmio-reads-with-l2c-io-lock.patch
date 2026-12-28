@@ -1,0 +1,105 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Carton-qin <carton-qin@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 23:04:00 +0800
+Subject: [PATCH] wifi: mt76: serialize MMIO reads with outer_io_lock on ZX279128S
+
+On ZTE/Sanechips ZX279128S, issuing an L2C-310 cache maintenance or sync
+operation while a CPU read from a PCIe endpoint is still outstanding
+deadlocks the interconnect and freezes both CPUs without an oops.
+
+The sanechips kernel provides outer_io_lock()/outer_io_unlock() when
+CONFIG_CACHE_L2X0_IO_LOCK is enabled and DT sets zte,l2c-io-read-lock,
+but mt76 MMIO register and DMA queue index reads were not taking it.
+
+Wrap mt76_mmio_rr(), mt76_mmio_read_copy(), Q_READ(), and the two direct
+queue-index readl() calls in mt7603/mac.c with mt76_readl(), which holds
+outer_io_lock() only across the single readl() access.
+
+--- a/mt76.h
++++ b/mt76.h
+@@ -22,6 +22,9 @@
+ #include <net/netlink.h>
+ #include <net/mac80211.h>
+ #include <net/page_pool/helpers.h>
++#ifdef CONFIG_CACHE_L2X0_IO_LOCK
++#include <asm/outercache.h>
++#endif
+ #include "util.h"
+ #include "testmode.h"
+ 
+@@ -1239,5 +1242,20 @@
+ #define mt76_poll_msec(dev, ...)      ____mt76_poll_msec(&((dev)->mt76), __VA_ARGS__, 10)
+ #define mt76_poll_msec_tick(dev, ...) ____mt76_poll_msec(&((dev)->mt76), __VA_ARGS__)
+ 
++static inline u32 mt76_readl(const volatile void __iomem *addr)
++{
++#ifdef CONFIG_CACHE_L2X0_IO_LOCK
++	unsigned long flags;
++	u32 val;
++
++	flags = outer_io_lock();
++	val = readl(addr);
++	outer_io_unlock(flags);
++	return val;
++#else
++	return readl(addr);
++#endif
++}
++
+ void mt76_mmio_init(struct mt76_dev *dev, void __iomem *regs);
+ void mt76_pci_disable_aspm(struct pci_dev *pdev);
+ bool mt76_pci_aspm_supported(struct pci_dev *pdev);
+--- a/mmio.c
++++ b/mmio.c
+@@ -11,7 +11,7 @@
+ {
+ 	u32 val;
+ 
+-	val = readl(dev->mmio.regs + offset);
++	val = mt76_readl(dev->mmio.regs + offset);
+ 	trace_reg_rr(dev, offset, val);
+ 
+ 	return val;
+@@ -52,13 +52,13 @@
+ 	int i;
+ 
+ 	for (i = 0; i + 4 <= len; i += 4)
+-		put_unaligned_le32(readl(dev->mmio.regs + offset + i),
++		put_unaligned_le32(mt76_readl(dev->mmio.regs + offset + i),
+ 				   data + i);
+ 
+ 	if (i < len) {
+ 		u8 tmp[4];
+ 
+-		put_unaligned_le32(readl(dev->mmio.regs + offset + i), tmp);
++		put_unaligned_le32(mt76_readl(dev->mmio.regs + offset + i), tmp);
+ 		memcpy(data + i, tmp, len - i);
+ 	}
+ }
+--- a/dma.h
++++ b/dma.h
+@@ -107,7 +107,7 @@
+ 	u32 _offset = offsetof(struct mt76_queue_regs, _field);		\
+ 	u32 _val;							\
+ 	if (!mt76_dma_handle_read(_q, _offset, &_val))			\
+-		_val = readl(&(_q)->regs->_field);			\
++		_val = mt76_readl(&(_q)->regs->_field);			\
+ 	_val;								\
+ })
+ 
+--- a/mt7603/mac.c
++++ b/mt7603/mac.c
+@@ -1566,11 +1566,11 @@
+ 			continue;
+ 
+ 		prev_dma_idx = dev->tx_dma_idx[i];
+-		dma_idx = readl(&q->regs->dma_idx);
++		dma_idx = mt76_readl(&q->regs->dma_idx);
+ 		dev->tx_dma_idx[i] = dma_idx;
+ 
+ 		if (dma_idx == prev_dma_idx &&
+-		    dma_idx != readl(&q->regs->cpu_idx))
++		    dma_idx != mt76_readl(&q->regs->cpu_idx))
+ 			break;
+ 	}
+ 

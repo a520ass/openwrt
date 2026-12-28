@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Carton-qin <carton-qin@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 09:00:00 +0800
+Subject: [PATCH] wifi: mt76: fallback to firmware loader for MT7603E/MT7663E EEPROM
+
+Load factory calibration data from mediatek/mt7603e_eeprom.bin and
+mediatek/mt7663e_eeprom.bin via firmware_request_nowarn() when no DT
+EEPROM source is defined, before falling back to chip eFuse.
+
+--- a/mt7603/eeprom.c
++++ b/mt7603/eeprom.c
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: BSD-3-Clause-Clear
+ 
++#include <linux/firmware.h>
+ #include <linux/of.h>
+ #include "mt7603.h"
+ #include "eeprom.h"
+@@ -130,6 +131,24 @@
+ 	ret = mt76_eeprom_init(&dev->mt76, MT7603_EEPROM_SIZE);
+ 	if (ret < 0)
+ 		return ret;
++
++	if (ret == 0) {
++		const struct firmware *fw;
++		bool loaded = false;
++
++		if (!firmware_request_nowarn(&fw, "mediatek/mt7603e_eeprom.bin",
++					     dev->mt76.dev)) {
++			if (fw->size >= 512 &&
++			    get_unaligned_le16(fw->data) == 0x7603) {
++				memcpy(dev->mt76.eeprom.data, fw->data,
++				       min_t(size_t, fw->size, MT7603_EEPROM_SIZE));
++				loaded = true;
++			}
++			release_firmware(fw);
++			if (loaded)
++				return 0;
++		}
++	}
+ 
+ 	return mt7603_efuse_init(dev);
+ }
+--- a/mt7615/eeprom.c
++++ b/mt7615/eeprom.c
+@@ -5,6 +5,7 @@
+  *         Felix Fietkau <nbd@nbd.name>
+  */
+ 
++#include <linux/firmware.h>
+ #include <linux/of.h>
+ #include "mt7615.h"
+ #include "eeprom.h"
+@@ -80,6 +81,19 @@
+ 	ret = mt76_eeprom_init(&dev->mt76, MT7615_EEPROM_FULL_SIZE);
+ 	if (ret < 0)
+ 		return ret;
++
++	if (ret == 0 && is_mt7663(&dev->mt76)) {
++		const struct firmware *fw;
++
++		if (!firmware_request_nowarn(&fw, "mediatek/mt7663e_eeprom.bin",
++					     dev->mt76.dev)) {
++			if (fw->size >= MT7663_EEPROM_SIZE &&
++			    get_unaligned_le16(fw->data) == 0x7663)
++				memcpy(dev->mt76.eeprom.data, fw->data,
++				       MT7663_EEPROM_SIZE);
++			release_firmware(fw);
++		}
++	}
+ 
+ 	return mt7615_efuse_init(dev, addr);
+ }
