@@ -62,6 +62,7 @@ TARGET_DEVICES += zte_zxhn-h3600
 # SquashFS rootfs), written to mtd6 "kernel" @0x01a00000 by stock zxboot.
 # Mirrors Carton-qin tools/pack_f673av9a.py from build-phase2.yml.
 define Build/f673av9a-factory
+	PATH=$(LINUX_DIR)/scripts/dtc:$(PATH) \
 	python3 $(TOPDIR)/tools/pack_f673av9a.py pack \
 		--zimage $(IMAGE_KERNEL) \
 		--dtb $(KDIR)/image-$(firstword $(DEVICE_DTS)).dtb \
