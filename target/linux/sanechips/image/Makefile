@@ -57,4 +57,25 @@ define Device/zte_zxhn-h3600
 endef
 TARGET_DEVICES += zte_zxhn-h3600
 
+
+define Device/zte_zxhn-f673av9a
+  DEVICE_VENDOR := ZTE
+  DEVICE_MODEL := ZXHN F673AV9a
+  DEVICE_VARIANT := V9.0
+  DEVICE_DTS := zx279128s-zte-f673av9a
+  KERNEL_SIZE := 5120k
+  KERNEL := kernel-bin
+  KERNEL_INITRAMFS := kernel-bin | append-dtb | uImage-ramboot
+  DEVICE_PACKAGES := kmod-mt7603 kmod-mt7615e kmod-mt7663-firmware-ap \
+	ppp ppp-mod-pppoe kmod-nft-offload \
+	kmod-usb3 kmod-usb-dwc3-generic-plat kmod-usb-storage kmod-usb-ledtrig-usbport \
+	kmod-fs-vfat kmod-fs-ext4 kmod-nls-cp437 kmod-nls-iso8859-1 kmod-nls-utf8 \
+	libustream-mbedtls luci luci-i18n-base-zh-cn luci-proto-ppp luci-app-firewall luci-app-ttyd \
+	kmod-i2c-zx279128s kmod-gn25l95-ddm kmod-zx279128s-gpon-rx \
+	iw pciutils nand-utils mtd dropbear ip-full
+  IMAGES := sysupgrade.bin
+  IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
+endef
+TARGET_DEVICES += zte_zxhn-f673av9a
+
 $(eval $(call BuildImage))
