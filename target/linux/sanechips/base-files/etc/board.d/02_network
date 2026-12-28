@@ -1,12 +1,55 @@
 #!/bin/sh
+# ZTE ZXHN F673AV9a network defaults + dynamic factory MAC loader from /tagparam/paramtag
+# Keeps all 4 GbE ports bridged on br-lan initially so connecting to an upstream router
+# (192.168.100.1) never conflicts; switch any port to WAN PPPoE via LuCI or UCI.
 
+. /lib/functions.sh
+. /lib/functions/system.sh
 . /lib/functions/uci-defaults.sh
+
+f673_setup_macs() {
+	local part dir=/tmp/tagparam_mnt lan_mac
+
+	part=$(find_mtd_part tagparam)
+	[ -n "$part" ] || return
+
+	mkdir -p "$dir"
+	if ! grep -qs " $dir " /proc/mounts; then
+		mount -t jffs2 -o ro "$part" "$dir" 2>/dev/null || {
+			rmdir "$dir" 2>/dev/null
+			return
+		}
+	fi
+
+	# In F673AV9a paramtag (TAGH0201), MAC0 starts at offset 0x1a (26)
+	if [ -f "$dir/paramtag" ]; then
+		lan_mac=$(hexdump -v -s 26 -n 6 -e '5/1 "%02x:" 1/1 "%02x"' "$dir/paramtag" 2>/dev/null)
+	fi
+
+	umount "$dir" 2>/dev/null
+	rmdir "$dir" 2>/dev/null
+
+	case "$lan_mac" in
+	""|00:00:00:00:00:00|ff:ff:ff:ff:ff:ff)
+		;;
+	*)
+		# Reserve base+1/+2 for MT7603E (2.4G) and MT7663E (5G) factory EEPROM MACs.
+		ucidef_set_interface_macaddr "lan" "$lan_mac"
+		ucidef_set_network_device_mac "lan1" "$(macaddr_add "$lan_mac" 3)"
+		ucidef_set_network_device_mac "lan2" "$(macaddr_add "$lan_mac" 4)"
+		ucidef_set_network_device_mac "lan3" "$(macaddr_add "$lan_mac" 5)"
+		ucidef_set_network_device_mac "lan4" "$(macaddr_add "$lan_mac" 6)"
+		;;
+	esac
+}
 
 board_config_update
 
-board=$(board_name)
-
-case "$board" in
+case "$(board_name)" in
+zte,zxhn-f673av9a)
+	ucidef_set_interface_lan "lan1 lan2 lan3 lan4"
+	f673_setup_macs
+	;;
 *)
 	ucidef_set_interfaces_lan_wan "lan1 lan2 lan3 lan4" "wan"
 	;;

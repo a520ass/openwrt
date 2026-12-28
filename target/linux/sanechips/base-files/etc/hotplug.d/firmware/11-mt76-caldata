@@ -1,37 +1,83 @@
 #!/bin/sh
+# Load factory Wi-Fi calibration files from read-only JFFS2 "wlan" partition:
+#   - /wlan/caldata   (512 B, chip ID 0x7603 LE -> MT7603EN 2.4 GHz)
+#   - /wlan/caldata5g (1536 B, chip ID 0x7663 LE -> MT7663EN/MT7613 5 GHz)
+# Also patches per-device MAC addresses from /tagparam/paramtag dynamically so
+# no personal MACs are ever hardcoded in the firmware image.
 
-[ -e /lib/firmware/$FIRMWARE ] && exit 0
+[ -e "/lib/firmware/$FIRMWARE" ] && exit 0
 
+. /lib/functions.sh
 . /lib/functions/caldata.sh
+. /lib/functions/system.sh
 
-# The ZTE firmware keeps the MT7915 calibration as the file "caldata" in the
-# JFFS2 filesystem of the "wifi" partition.
-zte_caldata_from_jffs2() {
-	local part dir=/tmp/wifi-caldata
+f673_patch_wifi_mac() {
+	local target="$1" mac_off="$2"
+	local tpart tdir=/tmp/tagparam_wifi mac hex
 
-	part=$(find_mtd_part wifi)
-	[ -n "$part" ] || caldata_die "no mtd device found for partition wifi"
-
-	mkdir -p $dir
-	mount -t jffs2 -o ro $part $dir || caldata_die "failed to mount $part"
-	# An MT7915 calibration starts with the chip ID 0x7915 (little endian)
-	if [ "$(hexdump -v -n 2 -e '2/1 "%02x"' $dir/caldata 2>/dev/null)" = "1579" ]; then
-		caldata_from_file $dir/caldata 0x0 0xe00
-	else
-		echo "caldata: no MT7915 calibration in $part"
+	tpart=$(find_mtd_part tagparam)
+	[ -n "$tpart" ] || return 0
+	mkdir -p "$tdir"
+	if ! grep -qs " $tdir " /proc/mounts; then
+		mount -t jffs2 -o ro "$tpart" "$tdir" 2>/dev/null || {
+			rmdir "$tdir" 2>/dev/null
+			return 0
+		}
 	fi
-	umount $dir
-	rmdir $dir
+
+	if [ -f "$tdir/paramtag" ]; then
+		mac=$(hexdump -v -s "$mac_off" -n 6 -e '5/1 "%02x:" 1/1 "%02x"' "$tdir/paramtag" 2>/dev/null)
+		case "$mac" in
+		""|00:00:00:00:00:00|ff:ff:ff:ff:ff:ff) ;;
+		*)
+			hex=$(printf '%s' "$mac" | awk -F: '{printf "\\x%s\\x%s\\x%s\\x%s\\x%s\\x%s",$1,$2,$3,$4,$5,$6}')
+			printf "$hex" | dd of="$target" bs=1 seek=4 count=6 conv=notrunc 2>/dev/null
+			;;
+		esac
+	fi
+
+	umount "$tdir" 2>/dev/null
+	rmdir "$tdir" 2>/dev/null
 }
 
-board=$(board_name)
+f673_caldata_load() {
+	local src_name="$1" expect_id="$2" expect_sz="$3" mac_off="$4"
+	local part dir=/tmp/wifi-caldata id sz
 
-case "$FIRMWARE" in
-"mediatek/mt7915_eeprom.bin"|\
-"mediatek/mt7915_eeprom_dbdc.bin")
-	case "$board" in
-	zte,zxhn-h3600)
-		zte_caldata_from_jffs2
+	part=$(find_mtd_part wlan)
+	[ -n "$part" ] || caldata_die "no mtd device found for partition wlan"
+
+	mkdir -p "$dir"
+	if ! grep -qs " $dir " /proc/mounts; then
+		mount -t jffs2 -o ro "$part" "$dir" || caldata_die "failed to mount $part"
+	fi
+
+	if [ -f "$dir/$src_name" ]; then
+		id=$(hexdump -v -n 2 -e '2/1 "%02x"' "$dir/$src_name" 2>/dev/null)
+		sz=$(wc -c < "$dir/$src_name" 2>/dev/null || echo 0)
+		if [ "$id" = "$expect_id" ] && [ "$sz" = "$expect_sz" ]; then
+			caldata_from_file "$dir/$src_name" 0x0 "$expect_sz"
+			# Patch factory MAC offset (0x26 = MAC1 for 2.4G, 0x32 = MAC2 for 5G)
+			[ -w "/lib/firmware/$FIRMWARE" ] && f673_patch_wifi_mac "/lib/firmware/$FIRMWARE" "$mac_off"
+		else
+			echo "caldata: mismatch in $src_name (id=$id size=$sz, expect $expect_id/$expect_sz)" > /dev/kmsg
+		fi
+	else
+		echo "caldata: $src_name not found in $part" > /dev/kmsg
+	fi
+
+	umount "$dir" 2>/dev/null
+	rmdir "$dir" 2>/dev/null
+}
+
+case "$(board_name)" in
+zte,zxhn-f673av9a)
+	case "$FIRMWARE" in
+	"mediatek/mt7603e_eeprom.bin")
+		f673_caldata_load "caldata" "0376" "512" 38
+		;;
+	"mediatek/mt7663e_eeprom.bin")
+		f673_caldata_load "caldata5g" "6376" "1536" 50
 		;;
 	esac
 	;;

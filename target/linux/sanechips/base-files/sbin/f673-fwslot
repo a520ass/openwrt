@@ -1,0 +1,85 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Dual-slot boot selector for ZTE ZXHN F673AV9a ("others" partition @ 0x00200000).
+# Preserves USERNAME, USERPASSWD, and all trailing vendor key=value fields verbatim!
+
+set -e
+
+IPKG_INSTROOT="${IPKG_INSTROOT:-}"
+. /lib/functions.sh
+
+cmd="${1:-status}"
+
+read_others_raw() {
+	local part
+	part=$(find_mtd_part others)
+	[ -n "$part" ] || { echo "ERROR: 'others' partition not found" >&2; exit 1; }
+	dd if="$part" bs=512 count=1 2>/dev/null | tr -d '\000\377'
+}
+
+mask_sensitive() {
+	sed 's/\(USERPASSWD=\)[^,]*/\1<REDACTED>/g'
+}
+
+show_slot_info() {
+	local label="$1" part magic ver banner
+	part=$(find_mtd_part "$label")
+	[ -n "$part" ] || return 0
+	magic=$(dd if="$part" bs=1 count=16 2>/dev/null | hexdump -v -e '16/1 "%02x"')
+	ver=$(dd if="$part" bs=1 skip=36 count=28 2>/dev/null | tr -d '\000\377')
+	banner=$(dd if="$part" bs=1 skip=128 count=32 2>/dev/null | tr -d '\000\377')
+	echo "  $label: magic=$magic version=$ver banner=$banner"
+}
+
+case "$cmd" in
+status)
+	raw=$(read_others_raw)
+	echo "U-Boot slot selector (others): $(printf '%s' "$raw" | mask_sensitive)"
+	show_slot_info "kernel"
+	show_slot_info "kernel2"
+	;;
+switch)
+	target="${2:-}"
+	case "$target" in
+	0|slot0|openwrt)
+		slot="0x00000000"
+		desc="Slot 0 (OpenWrt: kernel @ 0x01a00000 + rootfs @ 0x01f00000)"
+		;;
+	1|slot1|stock)
+		slot="0x00000001"
+		desc="Slot 1 (Stock V2.2.0P2N3: kernel2 @ 0x03a00000)"
+		;;
+	*)
+		echo "Usage: $0 [status | switch <0|1|openwrt|stock>]" >&2
+		exit 1
+		;;
+	esac
+
+	raw=$(read_others_raw)
+	if ! printf '%s' "$raw" | grep -q 'BootImageNum='; then
+		echo "ERROR: Unexpected 'others' format; refusing to overwrite." >&2
+		exit 1
+	fi
+
+	updated=$(printf '%s' "$raw" | sed \
+		-e "s/BootImageNum=0x[0-9a-fA-F]\{8\}/BootImageNum=$slot/" \
+		-e "s/LastBooting=0x[0-9a-fA-F]\{8\}/LastBooting=$slot/")
+
+	if ! printf '%s' "$updated" | grep -q "BootImageNum=$slot"; then
+		echo "ERROR: Failed to update BootImageNum cleanly." >&2
+		exit 1
+	fi
+
+	tmp=/tmp/f673_others_new.bin
+	trap 'rm -f "$tmp"' EXIT
+	printf '%s' "$updated" > "$tmp"
+	mtd write "$tmp" others
+	echo "Switched active boot slot to $desc"
+	echo "Verified selector: $(read_others_raw | mask_sensitive)"
+	echo "Run 'reboot' to boot the selected slot."
+	;;
+*)
+	echo "Usage: $0 [status | switch <0|1|openwrt|stock>]" >&2
+	exit 1
+	;;
+esac

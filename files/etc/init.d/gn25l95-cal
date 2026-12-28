@@ -1,0 +1,23 @@
+#!/bin/sh /etc/rc.common
+# Load the device's own GN25L95 calibration profile from read-only tagparam (mtd2)
+# into GN25L95 RAM so read-only DDM/ADC telemetry works. TX laser stays strictly OFF
+# (gpio3 2 output-low + A2h[0x6e] TX_DISABLE bit 6 forced high by the driver).
+
+START=95
+
+start() {
+	local cal_sysfs="/sys/bus/i2c/devices/0-0050/cal_data"
+	[ -w "$cal_sysfs" ] || return 0
+	[ "$(cat /sys/bus/i2c/devices/0-0050/cal_loaded 2>/dev/null)" = "1" ] && return 0
+
+	local mnt="/tmp/.tagparam-ro"
+	mkdir -p "$mnt"
+	if mount -t jffs2 -o ro /dev/mtdblock2 "$mnt" 2>/dev/null; then
+		if [ -f "$mnt/bob_GN25L95_gpon.bin" ]; then
+			cat "$mnt/bob_GN25L95_gpon.bin" > "$cal_sysfs" 2>/dev/null && \
+				logger -t gn25l95-cal "loaded calibration profile from read-only tagparam"
+		fi
+		umount "$mnt" 2>/dev/null || true
+	fi
+	rmdir "$mnt" 2>/dev/null || true
+}

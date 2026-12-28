@@ -1,0 +1,37 @@
+{
+	"luci-app-zxpon": {
+		"description": "Read-only access to ZX279128S GPON RX and GN25L95 DDM telemetry",
+		"read": {
+			"file": {
+				"/sys/devices/platform/soc/9a102000.i2c/i2c-0/0-0050/ddm_summary": [ "read" ],
+				"/sys/devices/platform/soc/9a102000.i2c/i2c-0/0-0050/cal_loaded": [ "read" ],
+				"/sys/devices/platform/soc/920c0000.gpon-rx/summary": [ "read" ],
+				"/sys/devices/platform/soc/920c0000.gpon-rx/tx_kill": [ "read" ],
+				"/sys/devices/platform/soc/920c0000.gpon-rx/serdes": [ "read" ],
+				"/sys/devices/platform/soc/920c0000.gpon-rx/regs": [ "read" ],
+				"/sys/devices/platform/soc/920c0000.gpon-rx/stage3c_regs": [ "read" ],
+				"/sys/devices/platform/soc/920c0000.gpon-rx/ploam_log": [ "read" ],
+				"/sys/devices/platform/soc/920c0000.gpon-rx/net/pon0/ifindex": [ "read" ],
+				"/sys/devices/platform/soc/920c0000.gpon-rx/net/pon0/carrier": [ "read" ],
+				"/sys/devices/platform/soc/920c0000.gpon-rx/net/pon0/xpon/data_path": [ "read" ],
+				"/sys/devices/platform/soc/920c0000.gpon-rx/net/pon0/xpon/service_ready": [ "read" ],
+				"/sys/devices/platform/soc/920c0000.gpon-rx/net/pon0/xpon/active_serial_number": [ "read" ],
+				"/sys/devices/platform/soc/920c0000.gpon-rx/net/omci0/iflink": [ "read" ],
+				"/sys/kernel/debug/gpio": [ "read" ]
+			},
+			"ubus": {
+				"file": [ "read" ]
+			}
+		}
+	},
+
+	"luci-app-zxpon-config": {
+		"description": "Manage /etc/config/pon parameters (does not unlock optical TX)",
+		"read": {
+			"uci": [ "pon" ]
+		},
+		"write": {
+			"uci": [ "pon" ]
+		}
+	}
+}

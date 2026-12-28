@@ -1,0 +1,26 @@
+{
+	"admin/status/zxpon": {
+		"title": "GPON 状态",
+		"order": 8,
+		"action": {
+			"type": "view",
+			"path": "status/zxpon"
+		},
+		"depends": {
+			"acl": [ "luci-app-zxpon" ]
+		}
+	},
+
+	"admin/network/zxpon": {
+		"title": "GPON 配置",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "network/zxpon"
+		},
+		"depends": {
+			"acl": [ "luci-app-zxpon-config" ],
+			"uci": { "pon": true }
+		}
+	}
+}

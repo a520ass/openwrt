@@ -1,0 +1,34 @@
+#!/bin/sh
+# Safe persistent first-boot defaults for ZTE ZXHN F673AV9a:
+#   - Keeps br-lan at 192.168.100.250/24 with DHCP disabled so plugging into
+#     the home router (192.168.100.1) never conflicts or disrupts internet.
+#   - Sets gateway/DNS to 192.168.100.1 for convenient package updates if desired.
+#   - Disables automatic wireless AP startup until user configures SSID/key in LuCI.
+#   - Enables LuCI (uhttpd) on HTTP port 80 and Dropbear SSH on port 22.
+
+uci -q batch <<'EOF'
+set network.lan.proto='static'
+set network.lan.ipaddr='192.168.100.250'
+set network.lan.netmask='255.255.255.0'
+set network.lan.gateway='192.168.100.1'
+del network.lan.dns
+add_list network.lan.dns='192.168.100.1'
+commit network
+
+set dhcp.lan.ignore='1'
+set dhcp.lan.dhcpv6='disabled'
+set dhcp.lan.ra='disabled'
+commit dhcp
+
+set system.@system[0].hostname='F673AV9a'
+set system.@system[0].timezone='CST-8'
+set system.@system[0].zonename='Asia/Shanghai'
+commit system
+
+set luci.main.lang='zh_cn'
+commit luci
+EOF
+
+[ -x /etc/init.d/gn25l95-cal ] && /etc/init.d/gn25l95-cal enable
+
+exit 0
