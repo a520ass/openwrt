@@ -528,14 +528,14 @@
 	dma-coherent;
 	status = "okay";
 
-	/* MT7603EN 2.4 GHz: each unit's own calibration is copied at first
-	 * boot by 05-wlan-caldata from the stock JFFS2 "wlan-fs" partition into
-	 * the dedicated "wlan-cal" partition at offset 0x0. mt76 reads it via
-	 * mediatek,mtd-eeprom -> per-device data AND per-device MAC. */
+	/* MT7613AEN / MT7663 5 GHz on pcie0 (domain 0): per-unit calibration
+	 * copied at first boot from stock JFFS2 "wlan-fs" into "wlan-cal" at
+	 * offset 0x200. mt76 reads it via mediatek,mtd-eeprom -> per-device
+	 * data AND per-device MAC. */
 	wifi@0,0 {
 		compatible = "mediatek,mt76";
 		reg = <0x0000 0 0 0 0>;
-		mediatek,mtd-eeprom = <&wlan_cal_part 0x0>;
+		mediatek,mtd-eeprom = <&wlan_cal_part 0x200>;
 	};
 };
 
@@ -546,14 +546,14 @@
 	dma-coherent;
 	status = "okay";
 
-	/* MT7613AEN / MT7663 5 GHz: per-unit calibration copied at first boot
-	 * from stock JFFS2 "wlan-fs" into "wlan-cal" at offset 0x200. Fixes both
-	 * "Invalid MAC address" and TX power, without hardcoding any unit's
-	 * data in this DTS. */
+	/* MT7603EN 2.4 GHz on pcie1 (domain 1): each unit's own calibration is
+	 * copied at first boot by 05-wlan-caldata from the stock JFFS2 "wlan-fs"
+	 * partition into the dedicated "wlan-cal" partition at offset 0x0.
+	 * Fixes both "Invalid MAC address" and TX power. */
 	wifi@0,0 {
 		compatible = "mediatek,mt76";
 		reg = <0x0000 0 0 0 0>;
-		mediatek,mtd-eeprom = <&wlan_cal_part 0x200>;
+		mediatek,mtd-eeprom = <&wlan_cal_part 0x0>;
 	};
 };
 
