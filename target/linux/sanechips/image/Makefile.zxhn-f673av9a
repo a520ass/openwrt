@@ -32,8 +32,10 @@ define Device/zte_zxhn-f673av9a
   # zImage 本身已是自解压镜像，不再套一层压缩（fit none 只做容器）；
   # FDT 用 image-<dts>.dtb，和旧链路里 append-dtb 用的是同一个文件。
   KERNEL := kernel-bin | fit none $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
-  # 冒烟/救砖：带 initrd 的 FIT
-  KERNEL_INITRAMFS := kernel-bin | gzip | fit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb with-initrd
+  # 冒烟/救砖：带 initrd 的 FIT，tftp 到 0x44000000 后 bootm <addr>#config-1。
+  # zImage 落在 0x42800040（不压、不落在自己的解压目标 0x40008000 上），
+  # 内核仍解压到 0x40008000，与老 ramboot 同形态
+  KERNEL_INITRAMFS := kernel-bin | fit-ramboot none $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb with-initrd
   KERNEL_INITRAMFS_SUFFIX := .itb
 
   # kernel 16 MiB；ubi 213 MiB（0x2a00000..0xff00000）。
