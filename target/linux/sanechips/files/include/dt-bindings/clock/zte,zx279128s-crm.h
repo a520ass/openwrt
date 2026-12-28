@@ -43,6 +43,8 @@
 /* Low speed peripherals 1 */
 #define ZX279128S_LSP1_MDIO_WCLK	0
 #define ZX279128S_LSP1_MDIO_PCLK	1
+#define ZX279128S_LSP1_I2C0_WCLK	2
+#define ZX279128S_LSP1_I2C0_PCLK	3
 
 /* Top CRM 2 */
 #define ZX279128S_CRM2_PCIE0_CLK	0

@@ -519,12 +519,14 @@ static const struct zx_lsp_data zx_lsp0_data = {
 static const struct zx_lsp_periph zx_lsp1_periphs[] = {
 	{ "mdio", 0x04, ZX279128S_LSP1_MDIO_WCLK, ZX279128S_LSP1_MDIO_PCLK,
 	  { "wclk100m" }, 7 },
+	{ "i2c0", 0x08, ZX279128S_LSP1_I2C0_WCLK, ZX279128S_LSP1_I2C0_PCLK,
+	  { "wclk25m", "wclk100m" } },
 };
 
 static const struct zx_lsp_data zx_lsp1_data = {
 	.periphs = zx_lsp1_periphs,
 	.num_periphs = ARRAY_SIZE(zx_lsp1_periphs),
-	.num_clks = ZX279128S_LSP1_MDIO_PCLK + 1,
+	.num_clks = ZX279128S_LSP1_I2C0_PCLK + 1,
 	.aclk = true,
 };
 
