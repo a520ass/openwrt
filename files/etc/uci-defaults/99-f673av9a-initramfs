@@ -1,0 +1,14 @@
+#!/bin/sh
+# Phase 1 initramfs safe defaults:
+# - No DHCP server (avoid conflicting with home router at 192.168.100.1)
+# - Static IP 192.168.100.250/24 on br-lan (all 4 ports lan1..lan4)
+uci -q batch <<EOF
+set network.lan.ipaddr='192.168.100.250'
+set network.lan.netmask='255.255.255.0'
+set network.lan.gateway='192.168.100.1'
+delete network.lan.ip6assign
+set dhcp.lan.ignore='1'
+commit network
+commit dhcp
+EOF
+exit 0
