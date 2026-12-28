@@ -119,7 +119,7 @@ static void zx_wdt_disable_regs(struct zx_wdt *wdt)
  * Runs in timer softirq context. */
 static void zx_wdt_timer_fn(struct timer_list *t)
 {
-	struct zx_wdt *wdt = from_timer(wdt, t, timer);
+	struct zx_wdt *wdt = timer_container_of(wdt, t, timer);
 
 	if (wdt->disable_mode) {
 		zx_wdt_disable_regs(wdt);
@@ -143,7 +143,7 @@ static int zx_wdt_proc_show(struct seq_file *m, void *v)
 
 	mutex_lock(&wdt->proc_lock);
 	seq_printf(m,
-		   "clock:%u\n"
+		   "clock:%lu\n"
 		   "heartbeat:%u\n"
 		   "wdt_state:%d\n"
 		   "watchdog_lastfeed_tick:0x%lx\n"
@@ -156,7 +156,7 @@ static int zx_wdt_proc_show(struct seq_file *m, void *v)
 
 static int zx_wdt_proc_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, zx_wdt_proc_show, PDE_DATA(inode));
+	return single_open(file, zx_wdt_proc_show, pde_data(inode));
 }
 
 static ssize_t zx_wdt_proc_write(struct file *file, const char __user *buf,
@@ -185,7 +185,7 @@ static ssize_t zx_wdt_proc_write(struct file *file, const char __user *buf,
 		wdt->state = 1;
 		mod_timer(&wdt->timer, jiffies + ZX_WDT_FEED_JIFFIES);
 	} else if (!strncmp(kbuf, "disable", 7)) {
-		del_timer_sync(&wdt->timer);
+		timer_delete_sync(&wdt->timer);
 		zx_wdt_disable_regs(wdt);
 		wdt->state = 0;
 	} else if (!strncmp(kbuf, "timeout", 7)) {
@@ -214,13 +214,12 @@ static ssize_t zx_wdt_proc_write(struct file *file, const char __user *buf,
 	return count;
 }
 
-static const struct file_operations zx_wdt_proc_fops = {
-	.owner		= THIS_MODULE,
-	.open		= zx_wdt_proc_open,
-	.read		= seq_read,
-	.write		= zx_wdt_proc_write,
-	.llseek		= seq_lseek,
-	.release	= single_release,
+static const struct proc_ops zx_wdt_proc_ops = {
+	.proc_open	= zx_wdt_proc_open,
+	.proc_read	= seq_read,
+	.proc_write	= zx_wdt_proc_write,
+	.proc_lseek	= seq_lseek,
+	.proc_release	= single_release,
 };
 
 static void zx_wdt_proc_init(struct zx_wdt *wdt)
@@ -229,7 +228,7 @@ static void zx_wdt_proc_init(struct zx_wdt *wdt)
 	wdt->proc_dir = proc_mkdir("watchdog", NULL);
 	if (!wdt->proc_dir)
 		return;
-	proc_create_data("ctrl", 0644, wdt->proc_dir, &zx_wdt_proc_fops, wdt);
+	proc_create_data("ctrl", 0644, wdt->proc_dir, &zx_wdt_proc_ops, wdt);
 }
 
 static void zx_wdt_proc_exit(struct zx_wdt *wdt)
@@ -313,7 +312,7 @@ static void zx_wdt_remove(struct platform_device *pdev)
 {
 	struct zx_wdt *wdt = platform_get_drvdata(pdev);
 
-	del_timer_sync(&wdt->timer);
+	timer_delete_sync(&wdt->timer);
 	zx_wdt_proc_exit(wdt);
 	if (!IS_ERR(wdt->clk))
 		clk_disable_unprepare(wdt->clk);
