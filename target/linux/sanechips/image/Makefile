@@ -58,6 +58,19 @@ endef
 TARGET_DEVICES += zte_zxhn-h3600
 
 
+# Slot 0 factory image (0x140 ZTE header + FIT + 128 KiB JFFS2 marker +
+# SquashFS rootfs), written to mtd6 "kernel" @0x01a00000 by stock zxboot.
+# Mirrors Carton-qin tools/pack_f673av9a.py from build-phase2.yml.
+define Build/f673av9a-factory
+	python3 $(TOPDIR)/tools/pack_f673av9a.py pack \
+		--zimage $(IMAGE_KERNEL) \
+		--dtb $(KDIR)/image-$(firstword $(DEVICE_DTS)).dtb \
+		--rootfs $(IMAGE_ROOTFS) \
+		--mkimage $(STAGING_DIR_HOST)/bin/mkimage \
+		--mkfs-jffs2 $(STAGING_DIR_HOST)/bin/mkfs.jffs2 \
+		--out $@
+endef
+
 define Device/zte_zxhn-f673av9a
   DEVICE_VENDOR := ZTE
   DEVICE_MODEL := ZXHN F673AV9a
@@ -73,7 +86,8 @@ define Device/zte_zxhn-f673av9a
 	libustream-mbedtls luci luci-i18n-base-zh-cn luci-proto-ppp luci-app-firewall luci-app-ttyd \
 	kmod-i2c-zx279128s kmod-gn25l95-ddm kmod-zx279128s-gpon-rx \
 	iw pciutils nand-utils mtd dropbear ip-full
-  IMAGES := sysupgrade.bin
+  IMAGES := factory.bin sysupgrade.bin
+  IMAGE/factory.bin := f673av9a-factory
   IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
 endef
 TARGET_DEVICES += zte_zxhn-f673av9a
