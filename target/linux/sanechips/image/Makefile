@@ -73,7 +73,7 @@ TARGET_DEVICES += zte_zxhn-h3600
 
 include $(TOPDIR)/target/linux/sanechips/image/Makefile.f6600p
 
-include $(TOPDIR)/target/linux/sanechips/image/Makefile.gm630
+include $(TOPDIR)/target/linux/sanechips/image/Makefile.zxhn-gm630
 
 include $(TOPDIR)/target/linux/sanechips/image/Makefile.zxhn-f673av9a
 

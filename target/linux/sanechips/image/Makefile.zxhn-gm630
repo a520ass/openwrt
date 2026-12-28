@@ -19,7 +19,7 @@ endef
 define Device/zte_zxhn-gm630
   DEVICE_VENDOR := ZTE
   DEVICE_MODEL := ZXHN GM630
-  DEVICE_DTS := zx279128s-zte-gm630
+  DEVICE_DTS := zx279128s-zte-zxhn-gm630
   DEVICE_DTS_DIR := $(TOPDIR)/target/linux/sanechips/dts
   KERNEL_LOADADDR := 0x40008000
   KERNEL_ENTRY := 0x40008000
