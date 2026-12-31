@@ -14,6 +14,7 @@
 #include <linux/bitfield.h>
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
+#include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
@@ -40,14 +41,26 @@
 
 struct zx_reset_line {
 	u16 reg;
-	u8 bit;
+	u32 mask;
 };
 
 static const struct zx_reset_line zx279128s_top_resets[] = {
-	[ZX279128S_RESET_USB_B9]  = { 0x4c, 9 },
-	[ZX279128S_RESET_USB_B10] = { 0x4c, 10 },
-	[ZX279128S_RESET_USB_B11] = { 0x4c, 11 },
-	[ZX279128S_RESET_USB_B14] = { 0x4c, 14 },
+	[ZX279128S_RESET_USB_B9]  = { 0x4c, BIT(9) },
+	[ZX279128S_RESET_USB_B10] = { 0x4c, BIT(10) },
+	[ZX279128S_RESET_USB_B11] = { 0x4c, BIT(11) },
+	[ZX279128S_RESET_USB_B14] = { 0x4c, BIT(14) },
+	/*
+	 * Single-shot release of all four USB reset lines.  The vendor BSP
+	 * writes TOP_CRM+0x4c = 0x3cfff (bits 0..17) right before probing
+	 * dwc2, and the stock DTB carries no clocks/resets properties for
+	 * the DWC2 node at all.  Mainline dwc2 fetches exactly ONE reset
+	 * control ("dwc2"), so a DWC2-only node cannot deassert B9/B10/B11/
+	 * B14 individually -- expose the vendor's all-at-once sequence as
+	 * one reset line instead.
+	 */
+	[ZX279128S_RESET_USB]     = { 0x4c, BIT(9) | BIT(10) | BIT(11) | BIT(14) },
+	/* Ethernet traffic manager; also clears its queue usage */
+	[ZX279128S_RESET_TM]      = { 0x08, BIT(3) },
 };
 
 struct zx_reset_data {
@@ -74,7 +87,7 @@ static int zx_reset_assert(struct reset_controller_dev *rcdev, unsigned long id)
 	line = &zx279128s_top_resets[id];
 	spin_lock_irqsave(&data->lock, flags);
 	val = readl(data->base + line->reg);
-	val &= ~BIT(line->bit);
+	val &= ~line->mask;
 	writel(val, data->base + line->reg);
 	spin_unlock_irqrestore(&data->lock, flags);
 	return 0;
@@ -93,7 +106,7 @@ static int zx_reset_deassert(struct reset_controller_dev *rcdev, unsigned long i
 	line = &zx279128s_top_resets[id];
 	spin_lock_irqsave(&data->lock, flags);
 	val = readl(data->base + line->reg);
-	val |= BIT(line->bit);
+	val |= line->mask;
 	writel(val, data->base + line->reg);
 	spin_unlock_irqrestore(&data->lock, flags);
 	return 0;
@@ -110,10 +123,22 @@ static int zx_reset_status(struct reset_controller_dev *rcdev, unsigned long id)
 
 	line = &zx279128s_top_resets[id];
 	val = readl(data->base + line->reg);
-	return !(val & BIT(line->bit));
+	return !(val & line->mask);
+}
+
+static int zx_reset_reset(struct reset_controller_dev *rcdev, unsigned long id)
+{
+	int ret;
+
+	ret = zx_reset_assert(rcdev, id);
+	if (ret)
+		return ret;
+	fsleep(1000);
+	return zx_reset_deassert(rcdev, id);
 }
 
 static const struct reset_control_ops zx_reset_ops = {
+	.reset = zx_reset_reset,
 	.assert = zx_reset_assert,
 	.deassert = zx_reset_deassert,
 	.status = zx_reset_status,
@@ -352,6 +377,64 @@ static void __init zx279128s_topcrm_init(struct device_node *np)
 
 	if (zx_top_reset_init(np, base))
 		pr_err("%pOF: failed to register the resets\n", np);
+
+	/*
+	 * The vendor 4.1.25 BSP releases the USB reset lines and enables the
+	 * top-level USB clock gates with two unconditional writes right before
+	 * it probes dwc2 (stock serial log):
+	 *   ZX_VA_TOP_CRM+0x4c = 0x3cfff      (deassert USB reset bits)
+	 *   TOP_CRM_BASE+0x08  = 0x1ff7ffff   (enable module clock gates)
+	 * Mainline clock/reset consumers drive 0x48/0x4c but never touch 0x08.
+	 * Reproduce the vendor sequence once here so both DWC2 @9000000 and
+	 * DWC3 @9100000 see a fully-powered, out-of-reset USB block regardless
+	 * of probe order. Both writes are idempotent.
+	 */
+	/*
+	 * Release the USB reset lines.  The stock 4.1.25 BSP does this in
+	 * dwc2_driver_probe() for cputype==3 (ZX279128S) with a staged,
+	 * delayed sequence on TOP_CRM+0x08 -- NOT a single write:
+	 *
+	 *   CRM[0x08] |= BIT(16);
+	 *   CRM[0x08] |= BIT(20);      udelay();
+	 *   CRM[0x08] |= BIT(22);
+	 *   CRM[0x08] |= BIT(21);      udelay();
+	 *   CRM[0x08] |= BIT(23)|BIT(24); udelay();
+	 *
+	 * Those bits gate the USB2.0 UTMI PHY reference clock / PLL (the
+	 * stock clk driver calls them lb_usb20_utmi_refclk and
+	 * lb_usb20_ahb_hclk).  The delays let the PHY PLL settle between
+	 * stages.  Writing the final value in one shot left the PHY
+	 * unstable: high-speed devices passed the chirp handshake but
+	 * dropped the link mid-enumeration ("Not connected" +
+	 * "attempt power cycle" in a loop).  Reproduce the staged
+	 * sequence verbatim, with a 1 ms settle between stages, so dwc2
+	 * sees a fully-powered, stable UTMI PHY at probe time.
+	 */
+	writel(0x3cfff, base + 0x4c);
+
+	{
+		u32 v = readl(base + 0x08);
+		v |= BIT(16);
+		writel(v, base + 0x08);
+		v |= BIT(20);
+		writel(v, base + 0x08);
+		udelay(1000);
+		v |= BIT(22);
+		writel(v, base + 0x08);
+		v |= BIT(21);
+		writel(v, base + 0x08);
+		udelay(1000);
+		v |= BIT(23) | BIT(24);
+		writel(v, base + 0x08);
+		udelay(1000);
+		/* Also drive the remaining module gates the BSP leaves on. */
+		v |= 0x1ff7ffff & ~0x01ff0000;
+		writel(v, base + 0x08);
+	}
+
+	pr_info("zx279128s-topcrm: USB force-on: "
+		"0x08=%08x 0x48=%08x 0x4c=%08x\n",
+		readl(base + 0x08), readl(base + 0x48), readl(base + 0x4c));
 	return;
 
 err:
