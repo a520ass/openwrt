@@ -98,7 +98,7 @@ define Device/zte_zxhn-f673av9a
   KERNEL_INITRAMFS_SUFFIX := .itb
   DEVICE_PACKAGES := kmod-mt7603 kmod-mt7615e kmod-mt7663-firmware-ap \
 	ppp ppp-mod-pppoe kmod-nft-offload \
-	kmod-usb3 kmod-usb-dwc3-generic-plat kmod-usb-storage kmod-usb-ledtrig-usbport \
+	kmod-usb3 kmod-usb-dwc2 kmod-usb-dwc3-generic-plat kmod-usb-storage kmod-usb-ledtrig-usbport \
 	kmod-fs-vfat kmod-fs-ext4 kmod-nls-cp437 kmod-nls-iso8859-1 kmod-nls-utf8 \
 	libustream-mbedtls luci luci-i18n-base-zh-cn luci-proto-ppp luci-app-firewall luci-app-ttyd \
 	kmod-i2c-zx279128s kmod-gn25l95-ddm kmod-zx279128s-gpon-rx \
