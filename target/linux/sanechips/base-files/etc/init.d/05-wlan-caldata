@@ -1,0 +1,335 @@
+#!/bin/sh /etc/rc.common
+# Migrate per-device WiFi EEPROM from the stock JFFS2 "wlan-fs" partition
+# into the dedicated "wlan-cal" partition, so mt76 can read it via
+# mediatek,mtd-eeprom (mt7615/mt7603 do NOT support request_firmware for
+# EEPROM). Keeping the raw EEPROM in its own erase block means JFFS2 garbage
+# collection can never erase it (the old single-partition layout did).
+#
+# Runs at START=05, before /sbin/kmodloader (in boot, START=10) loads the
+# mt76 modules and well before netifd (START=20) brings up the network.
+# Idempotent on every boot: refreshes the EEPROMs and UCI LAN/WAN MACs if
+# they are missing or still carry the generic MediaTek template MAC.
+#
+# Both F673AV9a and GM630 share the same ZX279128S + MT7613E/MT7663 (5G,
+# pcie0/domain 0) + MT7603E (2.4G, pcie1/domain 1) hardware, the same
+# wlan-cal EEPROM layout (0x0 = 2.4G 512B magic 0376, 0x200 = 5G 1536B
+# magic 6376), and the same TAGH0201 "paramtag" file in the read-only
+# "parameter" partition holding all four factory MACs (0x0100=LAN,
+# 0x0101=WAN, 0x0102=2.4G, 0x0103=5G).
+# Therefore both boards use ONE unified MAC path in this script:
+#   - WiFi 2.4G/5G MACs are patched at MT_EE_MAC_ADDR (0x4) in both EEPROMs
+#     before mt76 probes them (no ieee80211 hotplug needed).
+#   - LAN/WAN MACs are set in UCI /etc/config/network device sections before
+#     netifd runs.
+# The only per-board difference left is where the calibration blobs come from
+# inside "wlan-fs":
+#   GM630:     MT7603E.bin (512B) + MT7613E_EEPROM.bin (1536B), generic
+#              MediaTek calibration templates.
+#   F673AV9a:  caldata5g (1536B, per-unit 5G calibration) + a stock generic
+#              MT7603E_EEPROM.bin template embedded below for 2.4G (this board
+#              has no per-unit 2.4G caldata; MT7603 relies on on-die efuse).
+
+START=05
+
+# Raw offsets inside the dedicated "wlan-cal" partition (one 128 KiB block):
+#   2.4G EEPROM at 0x000 (512B), 5G EEPROM at 0x200 (1536B)
+RAW_24=0x0
+RAW_5G=0x200
+# EEPROM magic: 2.4G starts 03 76 (0x7603), 5G starts 63 76 (0x7663)
+MAGIC_24=0376
+MAGIC_5G=6376
+
+# Stock /etc/wireless/mt7603e/MT7603E_EEPROM.bin from F673AV9a rootfs (512B).
+# Generic MediaTek calibration used only as the 2.4G fallback on F673AV9a.
+# Embedded as octal escapes (\ddd) so shell-builtin printf restores the
+# 512 bytes with no external decoder and no \x hex-escape assumption.
+MT7603_TEMPLATE_OCT="\003\166\013\000\000\014\103\046\140\100\003\166\303\024\377\377\377\377\003\166\303\024\000\000\000\000\000\000\000\000\000\000\000\000\260\007\200\000\140\177\375\233\377\377\377\377\377\377\377\377\377\377\042\064\000\040\377\377\000\001\000\000\000\000\000\000\042\000\000\000\000\000\000\000\000\000\000\000\340\001\200\000\000\224\100\260\100\311\040\302\302\302\100\311\040\302\302\302\000\000\000\000\000\000\000\000\000\000\000\000\000\000\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\313\313\307\307\304\300\300\310\304\310\307\304\302\300\000\000\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\000\000\000\000\244\206\204\210\000\000\000\000\000\000\000\000\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\000\000\000\000\000\000\000\000\000\000\000\000\000\000\377\040\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377"
+
+# TAGH0201 parameter table: chain of 12-byte TLVs,
+#   +0 tag (u16 LE)  +2 len (6)  +4 len (6)  +6 MAC (6 bytes)
+# Both F673AV9a and GM630 store this file as "paramtag" in the read-only
+# "parameter" partition:
+#   0x0100=LAN, 0x0101=WAN, 0x0102=2.4G, 0x0103=5G (step 12).
+# $1 = tag in LE hex ("0201"=0x0102); whole paramtag hex on stdin.
+# Returns the last matching MAC (later TAGH0201 groups override earlier).
+paramtag_mac() {
+	LC_ALL=C awk -v want="$1" '
+	{
+		n = length($0)
+		for (i = 1; i + 24 <= n; i += 2) {
+			if (substr($0, i + 4, 4) == "0600" &&
+			    substr($0, i + 8, 4) == "0600" &&
+			    substr($0, i, 4) == want) {
+				m = substr($0, i + 12, 12)
+				result = ""
+				for (k = 1; k <= 11; k += 2)
+					result = result (k == 1 ? "" : ":") substr(m, k, 2)
+			}
+		}
+		if (result != "") print result
+	}'
+}
+
+# Read a 6-byte MAC at a byte offset in a raw paramtag file, canonicalized.
+paramtag_mac_at() {
+	hexdump -v -s "$1" -n 6 -e '5/1 "%02x:" 1/1 "%02x"' "$2" 2>/dev/null
+}
+
+# A usable factory MAC is unicast, non-zero, non-broadcast and not one of the
+# generic MediaTek template addresses shared by every uncalibrated unit
+# (00:0c:43:26:60:00 / 00:0c:43:26:60:40 for the 2.4G/5G reference EEPROMs).
+valid_mac() {
+	case "$1" in
+	""|00:00:00:00:00:00|ff:ff:ff:ff:ff:ff|\
+	00:0c:43:26:60:00|00:0c:43:26:60:40) return 1 ;;
+	esac
+	[ $((0x${1%%:*} & 1)) -eq 0 ]
+}
+
+# Patch a 6-byte MAC at MT_EE_MAC_ADDR (0x4) in a raw EEPROM file.
+patch_mac() {
+	local file="$1" mac="$2" hex b oct=""
+	hex=$(echo "$mac" | tr -d ':')
+	while [ -n "$hex" ]; do
+		b=$((0x${hex%${hex#??}}))
+		oct="$oct\\$(printf '%03o' "$b")"
+		hex=${hex#??}
+	done
+	printf "$oct" | dd of="$file" bs=1 seek=4 conv=notrunc 2>/dev/null
+}
+
+# Set macaddr on the /etc/config/network "device" section named $1.
+# Create the section if it does not exist yet (e.g. after sysupgrade -k kept
+# an old /etc/config/network that config_generate did not regenerate).
+set_device_mac() {
+	local name="$1" mac="$2" sec s n
+	for s in $(uci -q show network | sed -n 's/^\(network\.[^.]*\)\.name=.*/\1/p'); do
+		n=$(uci -q get "$s.name")
+		if [ "$n" = "$name" ]; then
+			uci -q set "$s.macaddr=$mac"
+			return 0
+		fi
+	done
+	uci -q add network device >/dev/null
+	uci -q set "network.@device[-1].name=$name"
+	uci -q set "network.@device[-1].macaddr=$mac"
+}
+
+# Mount the read-only JFFS2 "parameter" partition once (MTD *block* device;
+# mounting /dev/mtdN fails with -15 ENOTBLK) and copy its "paramtag" file to
+# /tmp/paramtag.bin. All four MAC lookups then read this single cache, so jffs2
+# is mounted only once per boot. Returns non-zero silently if anything is missing.
+PARAMTAG_CACHE=/tmp/paramtag.bin
+
+load_paramtag() {
+	local dir=/tmp/paramtag_mnt part
+
+	part=$(find_mtd_part parameter)
+	[ -n "$part" ] || return 1
+
+	mkdir -p "$dir"
+	if ! grep -qs " $dir " /proc/mounts; then
+		mount -t jffs2 -o ro "$part" "$dir" 2>/dev/null || {
+			umount "$dir" 2>/dev/null
+			rmdir "$dir" 2>/dev/null
+			return 1
+		}
+	fi
+
+	[ -r "$dir/paramtag" ] || {
+		umount "$dir" 2>/dev/null
+		rmdir "$dir" 2>/dev/null
+		return 1
+	}
+
+	cp "$dir/paramtag" "$PARAMTAG_CACHE" 2>/dev/null
+	umount "$dir" 2>/dev/null
+	rmdir "$dir" 2>/dev/null
+	[ -s "$PARAMTAG_CACHE" ]
+}
+
+# Unified factory MAC lookup for both F673AV9a and GM630.
+# Both boards keep TAGH0201 "paramtag" in the read-only "parameter" partition:
+#   tag 0x0100=LAN, 0x0101=WAN, 0x0102=2.4G, 0x0103=5G.
+# Scan by tag first; if the tag chain is absent, fall back to the fixed offsets
+# verified on GM630 (0xf5/0x101/0x10d/0x119).
+# $1 = "lan"|"wan"|"24"|"5g"; prints the MAC or returns non-zero.
+factory_mac() {
+	local what="$1" tag at mac
+
+	[ -s "$PARAMTAG_CACHE" ] || load_paramtag || return 1
+
+	case "$what" in
+	lan) tag="0001"; at="0xf5"  ;;
+	wan) tag="0101"; at="0x101" ;;
+	24)  tag="0201"; at="0x10d" ;;
+	5g)  tag="0301"; at="0x119" ;;
+	*) return 1 ;;
+	esac
+
+	mac=$(hexdump -v -e '1/1 "%02x"' "$PARAMTAG_CACHE" | paramtag_mac "$tag")
+	if valid_mac "$mac"; then
+		echo "$mac"
+		return 0
+	fi
+	mac=$(paramtag_mac_at "$at" "$PARAMTAG_CACHE")
+	if valid_mac "$mac"; then
+		echo "$mac"
+		return 0
+	fi
+	return 1
+}
+
+# Idempotent UCI LAN/WAN MAC setup from the factory paramtag table.
+# Runs every boot (START=05 < netifd START=20), so it also fixes a
+# /etc/config/network kept across sysupgrade or a failed preinit mount.
+factory_macs() {
+	local lan_mac wan_mac changed=0 port board
+
+	. /lib/functions.sh
+	board=$(board_name)
+	case "$board" in
+	zte,zxhn-gm630|zte,zxhn-f673av9a) ;;
+	*) return 0 ;;
+	esac
+
+	lan_mac=$(factory_mac lan)
+	wan_mac=$(factory_mac wan)
+
+	# LAN is bridged (br-lan over lan1/lan2/lan3); config_generate applies
+	# the macaddr to each physical port device, so set them all.
+	if [ -n "$lan_mac" ]; then
+		for port in lan1 lan2 lan3; do
+			set_device_mac "$port" "$lan_mac"
+		done
+		changed=1
+	fi
+	if [ -n "$wan_mac" ]; then
+		set_device_mac "wan" "$wan_mac"
+		changed=1
+	fi
+
+	[ "$changed" = "1" ] && uci commit network
+}
+
+wlan_caldata() {
+	local mtd_fs mtd_cal mnt=/tmp/wlan-fs-mnt dir=/tmp/wlan-caldata
+	local m24=$dir/MT7603E.bin m5g=$dir/MT7613E_EEPROM.bin
+	local got24 got5g cur24 cur5g board mac24 mac5g
+
+	# Gate by machine: this migration is ONLY valid for boards whose stock
+	# JFFS2 "wlan-fs" holds the calibration and whose DTS uses
+	# mediatek,mtd-eeprom (GM630 / F673AV9A). Bail out on all others.
+	. /lib/functions.sh
+	board=$(board_name)
+	case "$board" in
+	zte,zxhn-gm630|zte,zxhn-f673av9a) ;;
+	*)
+		return 0
+		;;
+	esac
+
+	. /lib/functions/system.sh
+	mtd_fs=$(find_mtd_part wlan-fs)
+	mtd_cal=$(find_mtd_chardev wlan-cal)
+	if [ -z "$mtd_fs" ] || [ -z "$mtd_cal" ]; then
+		echo "wlan-caldata: missing wlan-fs/wlan-cal mtd partition" > /dev/kmsg
+		return 0
+	fi
+
+	# Idempotency: read the whole first page in ONE mtd_read so on-die ECC
+	# is checked too, then verify both EEPROM magics and real per-unit MACs.
+	# A page programmed byte-by-byte by the old script has corrupt OOB ECC
+	# (magic/MAC still read back, but mt76's 1024B read hits -EBADMSG), so
+	# a failed/short page read forces a clean single-shot rewrite below.
+	dir=/tmp/wlan-caldata
+	mkdir -p "$dir"
+	page_chk=$dir/wlan-cal-chk.bin
+	dd if="$mtd_cal" of="$page_chk" bs=2048 count=1 2>/dev/null
+	if [ "$(wc -c < "$page_chk" 2>/dev/null)" = "2048" ]; then
+		got5g=$(dd if="$page_chk" bs=1 skip=$((RAW_5G)) count=2 2>/dev/null | hexdump -v -e '2/1 "%02x"')
+		got24=$(dd if="$page_chk" bs=1 skip=$((RAW_24)) count=2 2>/dev/null | hexdump -v -e '2/1 "%02x"')
+		if [ "$got5g" = "$MAGIC_5G" ] && [ "$got24" = "$MAGIC_24" ]; then
+			cur5g=$(dd if="$page_chk" bs=1 skip=$((RAW_5G + 4)) count=6 2>/dev/null | hexdump -v -e '6/1 "%02x"')
+			cur24=$(dd if="$page_chk" bs=1 skip=$((RAW_24 + 4)) count=6 2>/dev/null | hexdump -v -e '6/1 "%02x"')
+			valid_mac "$cur5g" && valid_mac "$cur24" && { rm -rf "$dir"; return 0; }
+		fi
+	fi
+
+	# Extract the per-unit files from the stock JFFS2 image on wlan-fs.
+	# Read-only mount goes to $mnt; the writable temp EEPROM copies go to a
+	# SEPARATE $dir. Never put $m24/$m5g inside the ro mount point, or the
+	# cp/printf writes fail silently (and on GM630 would overwrite the source).
+	umount "$mnt" 2>/dev/null
+	rm -rf "$dir" "$mnt"
+	mkdir -p "$dir" "$mnt"
+	if ! grep -qs " $mnt " /proc/mounts; then
+		mount -t jffs2 -o ro "$mtd_fs" "$mnt" 2>/dev/null || {
+			echo "wlan-caldata: failed to mount $mtd_fs" > /dev/kmsg
+			return 0
+		}
+	fi
+
+	if [ "$board" = "zte,zxhn-f673av9a" ]; then
+		# 5G: stock per-unit calibration, magic 6376, ready to use as-is.
+		[ -s "$m5g" ] || cp "$mnt/caldata5g" "$m5g" 2>/dev/null
+		# 2.4G: no per-unit caldata on this board, use stock generic template.
+		if [ ! -s "$m24" ]; then
+			printf "$MT7603_TEMPLATE_OCT" > "$m24" 2>/dev/null
+		fi
+	else
+		[ -s "$m24" ] || cp "$mnt/MT7603E.bin" "$m24" 2>/dev/null
+		[ -s "$m5g" ] || cp "$mnt/MT7613E_EEPROM.bin" "$m5g" 2>/dev/null
+	fi
+	umount "$mnt" 2>/dev/null
+	rmdir "$mnt" 2>/dev/null
+
+	# Stock caldata5g is mode 000 (and paramtag has setuid); cp propagates
+	# 000 onto $m5g. Root can still read/write it, but force sane perms on
+	# both temp copies so nothing depends on DAC quirks of a particular cp.
+	chmod 600 "$m24" "$m5g" 2>/dev/null
+
+	if [ ! -s "$m24" ] || [ ! -s "$m5g" ]; then
+		echo "wlan-caldata: calib files missing (m24=$(wc -c < "$m24" 2>/dev/null) m5g=$(wc -c < "$m5g" 2>/dev/null) src=$(ls "$mnt" 2>/dev/null | tr '\n' ' '))" > /dev/kmsg
+		rm -rf "$dir"
+		return 0
+	fi
+
+	# Patch the real per-unit MACs from parameter/paramtag into both EEPROMs
+	# at MT_EE_MAC_ADDR (0x4) so mt76 sees them at probe time. Unified for
+	# both boards: TAGH0201 tag scan first, GM630 fixed-offset fallback.
+	mac24=$(factory_mac 24)
+	mac5g=$(factory_mac 5g)
+	valid_mac "$mac24" && patch_mac "$m24" "$mac24"
+	valid_mac "$mac5g" && patch_mac "$m5g" "$mac5g"
+
+	# Build one 2048-byte page image (2.4G @0x0, 5G @0x200, rest 0xff) in
+	# /tmp and program it in a SINGLE mtd_write. SPI-NAND on-die ECC computes
+	# parity per page on program; writing byte-by-byte with `dd bs=1` to the
+	# MTD char device re-programs the same page thousands of times and
+	# corrupts the OOB ECC parity. Data bytes still read back (magic/MAC OK)
+	# but mt76's mtd_read() fails with -EBADMSG (-74) on the ECC check.
+	page_img=$dir/wlan-cal-page.bin
+	dd if=/dev/zero of="$page_img" bs=1 count=2048 2>/dev/null
+	tr '\000' '\377' < "$page_img" > "$page_img.tmp" && mv "$page_img.tmp" "$page_img"
+	dd if="$m24" of="$page_img" bs=1 seek=$((RAW_24)) conv=notrunc 2>/dev/null
+	dd if="$m5g" of="$page_img" bs=1 seek=$((RAW_5G)) conv=notrunc 2>/dev/null
+	flash_erase "$mtd_cal" 0 1 2>/dev/null
+	dd if="$page_img" of="$mtd_cal" bs=2048 count=1 2>/dev/null
+
+	# Verify
+	got5g=$(dd if="$mtd_cal" bs=1 skip=$((RAW_5G)) count=2 2>/dev/null | hexdump -v -e '2/1 "%02x"')
+	got24=$(dd if="$mtd_cal" bs=1 skip=$((RAW_24)) count=2 2>/dev/null | hexdump -v -e '2/1 "%02x"')
+	if [ "$got5g" = "$MAGIC_5G" ] && [ "$got24" = "$MAGIC_24" ]; then
+		echo "wlan-caldata: migrated per-unit EEPROM to wlan-cal" > /dev/kmsg
+	else
+		echo "wlan-caldata: verify FAILED (24=$got24 5g=$got5g)" > /dev/kmsg
+	fi
+	rm -rf "$dir"
+}
+
+boot() {
+	rm -f "$PARAMTAG_CACHE"
+	wlan_caldata
+	factory_macs
+}
