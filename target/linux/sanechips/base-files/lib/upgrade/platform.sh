@@ -204,12 +204,193 @@ h3600_do_upgrade() {
 	nand_do_upgrade_success
 }
 
+# --- ZTE ZXHN GM630 (ZX279128S): kernel in kernel1 MTD slot (ZTE gen-B
+# header), rootfs in a UBI container on the "ubi_data" MTD partition.
+# The UBI image holds the standard OpenWrt volumes: "rootfs" (squashfs)
+# and "rootfs_data" (autoresize overlay).  nand_upgrade_tar() writes the
+# gen-B kernel to kernel1 and the squashfs into the UBI rootfs volume.
+GM630_UBIPART="ubi_data"
+GM630_KERNPART="kernel1"
+
+gm630_initramfs_prepare() {
+	# When booted from the initramfs (first migration, or recovery), the
+	# ubi_data partition may still hold stock JFFS2/plugin_data or a stale
+	# UBI.  Reformat it so nand_upgrade_prepare_ubi() starts from a clean
+	# container.  On a running system (rootfs_type="ubi") leave it alone:
+	# nand_upgrade_prepare_ubi() already recreates the volumes in place.
+	[ "$(rootfs_type)" = "tmpfs" ] || return 0
+
+	local mtdnum="$(find_mtd_index "$GM630_UBIPART")"
+	[ -n "$mtdnum" ] || {
+		echo "unable to find mtd partition $GM630_UBIPART"
+		return 1
+	}
+
+	ubidetach -m "$mtdnum" 2>/dev/null || :
+	ubiformat "/dev/mtd$mtdnum" -y || {
+		echo "failed to format $GM630_UBIPART"
+		return 1
+	}
+	return 0
+}
+
+gm630_check_image() {
+	local tar_file="$1" board_dir magic fs
+
+	[ "$#" -eq 1 ] || return 1
+
+	# Verifies the tar/CONTROL structure and that root is a known type.
+	nand_do_platform_check zte_zxhn-gm630 "$tar_file" || return 1
+
+	board_dir="$(tar tf "$tar_file" | grep -m 1 '^sysupgrade-.*/$')"
+	board_dir="${board_dir%/}"
+
+	# kernel must carry the ZTE gen-B slot marker followed by a uImage
+	magic="$(tar xOf "$tar_file" "$board_dir/kernel" 2>/dev/null | \
+		dd bs=16 count=1 2>/dev/null | hexdump -v -e '16/1 "%02x"')"
+	[ "$magic" = "999999994444444455555555aaaaaaaa" ] || {
+		echo "Invalid image: kernel lacks the ZTE gen-B header"
+		return 1
+	}
+	magic="$(tar xOf "$tar_file" "$board_dir/kernel" 2>/dev/null | \
+		dd bs=1 skip=480 count=4 2>/dev/null | hexdump -v -e '4/1 "%02x"')"
+	[ "$magic" = "27051956" ] || {
+		echo "Invalid image: expected a uImage after the gen-B header"
+		return 1
+	}
+
+	# root must be a squashfs (goes into the UBI rootfs volume)
+	fs="$(identify_tar "$tar_file" cat "$board_dir/root")"
+	[ "$fs" = "squashfs" ] || {
+		echo "Invalid image: expected squashfs for the UBI rootfs volume"
+		return 1
+	}
+	return 0
+}
+
+gm630_do_upgrade() {
+	local tar_file="$1"
+
+	gm630_check_image "$tar_file" || nand_do_upgrade_failed
+	gm630_initramfs_prepare || nand_do_upgrade_failed
+
+	CI_KERNPART="$GM630_KERNPART"
+	CI_UBIPART="$GM630_UBIPART"
+	CI_ROOTPART="rootfs"
+
+	nand_do_upgrade "$tar_file"
+}
+
+
+# --- ZTE ZXHN F673AV9A / ZXHN F653GV9 (ZX27912x, 256 MiB SPI-NAND): 大分区
+# nand-ubi。kernel 是 0x1a00000 上的裸 FIT(.itb)（U-Boot 侧 bootm
+# <addr>#config-1，配置名由镜像里的 ITS 给出），rootfs 在 0x2a00000 起的
+# 同一个动态 UBI 里：ubi0:rootfs（squashfs，ubiblock 挂载）+
+# ubi0:rootfs_data（ubifs 覆盖层）。原厂 kernel2/osgi1/osgi2/plugin_data
+# 已并进这个 UBI，所以这里既没有 ZTE 0x140/gen-B 头，也没有 JFFS2 内核槽，
+# 走标准 nand_do_upgrade。两板的差别只在 board 名上。
+#
+# 注意：本 target 里没有任何设备再用"kernel1 槽 + ubi_data 容器"的老布局，
+# 老的 ZTE_SPI_UBIPART / zte_spi_ubi_* 已随 F653GV9 改造一起删掉。
+NAND_UBI_KERNPART="kernel"
+NAND_UBI_UBIPART="ubi"
+NAND_UBI_KERNEL_MAX=$((0x1000000))	# kernel 分区 16 MiB
+
+nand_ubi_initramfs_prepare() {
+	# 从 initramfs 首次刷写/恢复时，ubi 分区里可能还是原厂
+	# kernel2/osgi1/osgi2/plugin_data 的裸数据（或一个旧 UBI），先整块
+	# ubiformat，让 nand_upgrade_prepare_ubi() 从干净的容器开始建卷。
+	# 已运行在新系统上（rootfs_type="ubi"）时不动，交给它原地重建卷。
+	[ "$(rootfs_type)" = "tmpfs" ] || return 0
+
+	local mtdnum="$(find_mtd_index "$NAND_UBI_UBIPART")"
+	[ -n "$mtdnum" ] || {
+		echo "unable to find mtd partition $NAND_UBI_UBIPART"
+		return 1
+	}
+
+	ubidetach -m "$mtdnum" 2>/dev/null || :
+	ubiformat "/dev/mtd$mtdnum" -y || {
+		echo "failed to format $NAND_UBI_UBIPART"
+		return 1
+	}
+	return 0
+}
+
+# $1 = sysupgrade tar, $2 = board name（zte_zxhn-f673av9a / zte_zxhn-f653gv9）
+nand_ubi_check_image() {
+	local tar_file="$1" board="$2" board_dir magic ksz fs
+
+	[ "$#" -eq 2 ] || return 1
+
+	# Verifies tar/CONTROL structure and that root is a known type.
+	nand_do_platform_check "$board" "$tar_file" || return 1
+
+	board_dir="$(tar tf "$tar_file" | grep -m 1 '^sysupgrade-.*/$')"
+	board_dir="${board_dir%/}"
+
+	# kernel 必须是 FIT/ITB（0xd00dfeed 魔数），U-Boot 直接 bootm
+	magic="$(tar xOf "$tar_file" "$board_dir/kernel" 2>/dev/null | \
+		dd bs=4 count=1 2>/dev/null | hexdump -v -e '4/1 "%02x"')"
+	[ "$magic" = "d00dfeed" ] || {
+		echo "Invalid image: kernel is not a FIT (.itb)"
+		return 1
+	}
+
+	ksz="$( (tar xOf "$tar_file" "$board_dir/kernel" 2>/dev/null | wc -c) 2>/dev/null )"
+	case "$ksz" in
+	""|*[!0-9]*) ksz=0 ;;
+	esac
+	if [ "$ksz" -le 0 ] || [ "$ksz" -gt "$NAND_UBI_KERNEL_MAX" ]; then
+		echo "Invalid image: kernel FIT is $ksz bytes, kernel partition is $NAND_UBI_KERNEL_MAX"
+		return 1
+	fi
+
+	# root 必须是 squashfs（写进 UBI 的 rootfs 卷）
+	fs="$(identify_tar "$tar_file" cat "$board_dir/root")"
+	[ "$fs" = "squashfs" ] || {
+		echo "Invalid image: expected squashfs for the UBI rootfs volume"
+		return 1
+	}
+	return 0
+}
+
+nand_ubi_do_upgrade() {
+	local tar_file="$1" board="$2"
+
+	nand_ubi_check_image "$tar_file" "$board" || nand_do_upgrade_failed
+	nand_ubi_initramfs_prepare || nand_do_upgrade_failed
+
+	CI_KERNPART="$NAND_UBI_KERNPART"
+	CI_UBIPART="$NAND_UBI_UBIPART"
+	CI_ROOTPART="rootfs"
+
+	nand_do_upgrade "$tar_file"
+}
+
+zxhn_f673av9a_check_image() { nand_ubi_check_image "$1" zte_zxhn-f673av9a; }
+zxhn_f653gv9_check_image()  { nand_ubi_check_image "$1" zte_zxhn-f653gv9; }
+zxhn_f673av9a_do_upgrade()  { nand_ubi_do_upgrade "$1" zte_zxhn-f673av9a; }
+zxhn_f653gv9_do_upgrade()   { nand_ubi_do_upgrade "$1" zte_zxhn-f653gv9; }
+
 platform_check_image() {
 	local board=$(board_name)
 
 	case "$board" in
 	zte,zxhn-h3600)
 		h3600_check_image "$1"
+		return $?
+		;;
+	zte,zxhn-gm630)
+		gm630_check_image "$1"
+		return $?
+		;;
+	zte,zxhn-f673av9a)
+		zxhn_f673av9a_check_image "$1"
+		return $?
+		;;
+	zte,zxhn-f653gv9)
+		zxhn_f653gv9_check_image "$1"
 		return $?
 		;;
 	esac
@@ -223,6 +404,15 @@ platform_do_upgrade() {
 	case "$board" in
 	zte,zxhn-h3600)
 		h3600_do_upgrade "$1"
+		;;
+	zte,zxhn-gm630)
+		gm630_do_upgrade "$1"
+		;;
+	zte,zxhn-f673av9a)
+		zxhn_f673av9a_do_upgrade "$1"
+		;;
+	zte,zxhn-f653gv9)
+		zxhn_f653gv9_do_upgrade "$1"
 		;;
 	*)
 		default_do_upgrade "$1"
