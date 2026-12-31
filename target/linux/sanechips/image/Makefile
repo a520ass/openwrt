@@ -28,6 +28,20 @@ define Build/uImage-ramboot
 	mv $@.new $@
 endef
 
+# FIT/ramboot 专用 load 地址。zImage 不能落在自己的解压目标 0x40008000 上：
+# 老 uImage-ramboot-zx128 用的是 0x42800040（真机验证过），AUTO_ZRELADDR 下
+# zreladdr = (pc & 0xF8000000) + 0x8000 仍然是 0x40008000，内核最终位置不变。
+FIT_RAMBOOT_ADDR := 0x42800040
+
+define Build/fit-ramboot
+	$(TOPDIR)/scripts/mkits.sh -D $(DEVICE_NAME) -o $@.its -k $@ \
+		-C $(word 1,$(1)) \
+		$(if $(word 2,$(1)),-d $(word 2,$(1))) \
+		-a $(FIT_RAMBOOT_ADDR) -e $(FIT_RAMBOOT_ADDR) -c config-1 \
+		-A $(LINUX_KARCH) -v $(LINUX_VERSION)
+	$(call Build/fit-image,$(1))
+endef
+
 define Device/Default
   PROFILES := Default
   DEVICE_VENDOR := ZTE
@@ -56,5 +70,13 @@ define Device/zte_zxhn-h3600
   IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
 endef
 TARGET_DEVICES += zte_zxhn-h3600
+
+include $(TOPDIR)/target/linux/sanechips/image/Makefile.f6600p
+
+include $(TOPDIR)/target/linux/sanechips/image/Makefile.zxhn-gm630
+
+include $(TOPDIR)/target/linux/sanechips/image/Makefile.zxhn-f673av9a
+
+include $(TOPDIR)/target/linux/sanechips/image/Makefile.zxhn-f653gv9
 
 $(eval $(call BuildImage))

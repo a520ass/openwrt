@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# ZTE ZXHN GM630 (ZX279128S, 256 MiB parallel NAND) image definition.
+#
+# The production image is a 32 MiB kernel-slot blob:
+#   0x000 gen B header (0x1E0 bytes)  ->  built by pack_gm630.py
+#   0x1E0 uImage                       ->  this Makefile's kernel
+#   ...   0xFF padding to 0x1C5BAB0
+#
+# For initramfs-only smoke testing, flash the uImage alone to kernel1
+# and boot with `bootm`.
+
+# 480 字节 ZTE gen-B 头；紧凑输出，不填充到 32M
+define Build/zte-genb
+	python3 $(TOPDIR)/tools/zte_kernel_image.py build $@ -o $@.new --no-pad --quiet
+	mv $@.new $@
+endef
+
+define Device/zte_zxhn-gm630
+  DEVICE_VENDOR := ZTE
+  DEVICE_MODEL := ZXHN GM630
+  DEVICE_DTS := zx279128s-zte-zxhn-gm630
+  DEVICE_DTS_DIR := $(TOPDIR)/target/linux/sanechips/dts
+  KERNEL_LOADADDR := 0x40008000
+  KERNEL_ENTRY := 0x40008000
+  KERNEL_SIZE := 32768k
+
+  # 量产：带 ZTE 头的 kernel，直接写 kernel1 (0x2200000)
+  KERNEL := kernel-bin | append-dtb | uImage none | zte-genb
+
+  # 冒烟：裸 uImage，tftp + bootm 0x44000000
+  KERNEL_INITRAMFS := kernel-bin | append-dtb | uImage-ramboot
+  KERNEL_INITRAMFS_SUFFIX := .uImage
+
+  # ubi_data 分区 90 MiB (原 plugin_data); UBI container holding a squashfs
+  # "rootfs" volume + an autoresize "rootfs_data" overlay volume. The kernel
+  # stays in its own kernel1 slot (with the ZTE gen-B header), so it is NOT
+  # put inside UBI -- hence KERNEL_IN_UBI is left unset here.
+  IMAGE_SIZE := 92160k
+  PAGESIZE := 2048
+  BLOCKSIZE := 128k
+  UBINIZE_OPTS := -E 5
+
+  # WiFi: 2.4 GHz = MT7603EN (14c3:7603), 5 GHz = MT7613AEN.
+  # MT7613 is a 7663 die: on the PCI bus it enumerates as 14c3:7663 and
+  # takes mt7615e's is_mt7663() path, so NO PCI-ID patch is needed. It does
+  # need the 7663 AP firmware (kmod-mt7663-firmware-ap), not the 7615 one:
+  #   14c3:7603 -> kmod-mt7603
+  #   14c3:7663 -> kmod-mt7615e + kmod-mt7663-firmware-ap
+  DEVICE_PACKAGES := \
+	kmod-mt7603 kmod-mt7615e kmod-mt7663-firmware-ap \
+	wireless-regdb \
+	kmod-usb-dwc2 kmod-usb3 kmod-usb-dwc3 kmod-usb-dwc3-generic-plat \
+	kmod-usb-storage kmod-usb-ledtrig-usbport \
+	kmod-fs-ext4 kmod-fs-vfat kmod-nls-cp437 kmod-nls-iso8859-1 kmod-nls-utf8 \
+	kmod-mtd-rw nand-utils usbutils block-mount \
+	kmod-nft-offload libustream-mbedtls \
+	luci luci-proto-ppp luci-app-ttyd ttyd luci-theme-bootstrap
+  # sysupgrade.tar: kernel (gen-B uImage) is written to the kernel1 MTD slot,
+  #   root (bare squashfs) is written into the UBI "rootfs" volume on ubi_data
+  #   by nand_upgrade_tar (platform.sh sets CI_KERNPART/CI_UBIPART).
+  # factory.ubi:  pure UBI image for first-time flashing of the ubi_data
+  #   partition (rootfs + rootfs_data volumes), e.g. from initramfs/ttyd.
+  IMAGES := sysupgrade.tar factory.ubi
+  IMAGE/sysupgrade.tar := sysupgrade-tar | append-metadata
+  IMAGE/factory.ubi := append-ubi | check-size $$$$(IMAGE_SIZE)
+endef
+TARGET_DEVICES += zte_zxhn-gm630

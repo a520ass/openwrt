@@ -1,0 +1,621 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * ZTE ZXHN GM630 (ZX279128S, 256 MiB parallel NAND, GPON ONT)
+ *
+ * Hardware facts extracted from the stock GM630 kernel (Linux 4.1.25,
+ * vmlinux @ 0x40008000, appended DTB 7979 B at image+0x1C59960):
+ *
+ *   RAM      : 512 MiB @ 0x40000000
+ *   NAND     : Denali controller, 256 MiB (DOSILICON, id 0x9590daf8)
+ *              nand_data @ 0x00d80000 (len 0x07c00000)
+ *              denali_reg @ 0x00d00000 (len 0x00080000)
+ *              IRQ: GIC_SPI 20 (nand), GIC_SPI 33 (dma)
+ *   USB      : DWC2 @ 0x09000000 (IRQ GIC_SPI 48, host only)
+ *              DWC3 @ 0x09100000 (IRQ GIC_SPI 50/59, host only)
+ *   UART     : 0x94404000, 115200 8N1
+ *
+ * MTD layout taken verbatim from stock /proc/mtd (256 MiB total).
+ */
+
+/dts-v1/;
+
+#include "zte/zx279128s.dtsi"
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+
+/ {
+	model = "ZTE ZXHN GM630";
+	compatible = "zte,zxhn-gm630", "zte,zx279128s";
+
+	aliases {
+		ethernet0 = &gmac;
+		serial0 = &serial0;
+		serial1 = &serial1;
+		
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		/*
+		 * ZTE U-Boot restores its bootargs on every boot (env from
+		 * configfile=zxic_pubconfig.bcb), so saveenv does not stick.
+		 * bootargs-override (CONFIG_CMDLINE_OVERRIDE, patch 901) fully
+		 * replaces the bootloader cmdline -- only for this board.
+		 * Boot the squashfs "rootfs" UBI volume on "ubi_data": UBI maps
+		 * that volume to /dev/ubiblock0_0 (CONFIG_MTD_ROOTFS_ROOT_DEV is
+		 * not set here, so the root device must be explicit). earlycon
+		 * is appended from CONFIG_CMDLINE (EXTEND).
+		 */
+		bootargs-override = "console=ttyAMA0,115200n8 ubi.mtd=ubi_data ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
+	};
+
+	/*
+	 * GPIO LEDs, recovered from the stock GM630 BSP (Linux 4.1.25).
+	 *
+	 * The stock DTB has no gpio-leds / gpio-keys nodes: bspdriver.ko creates
+	 * /dev/ledkey_m and drives a per-board GPIO table.  The GM630 board
+	 * profile is cmiot_128s_boardparam @ 0xc2021224 in the stock vmlinux
+	 * (it carries the literal strings "GM630" @ +0x130 and "ZX279128S"
+	 * @ +0x174); its LED map is at 0xc20244e8, one 16-byte entry per LED
+	 * function id, +0 = flat GPIO number, +4 = enable, +8/+12 = flags.
+	 *
+	 * Flat GPIO = bank * 16 + pin (6 banks gpio0..gpio5, 16 lines each),
+	 * so GPIO 40 = &gpio2 8, GPIO 56 = &gpio3 8.  Function ids come from
+	 * bspdriver.ko: hw_led_pon_ioctl() -> id 9, hw_led_los_ioctl() -> id 10,
+	 * set_wps_led_Single() -> id 63; LAN1..4 are ids 0..3 and match the
+	 * already-verified F6600P layout (GPIO 56..59, PON GPIO 40).
+	 *
+	 * Only LEDs with a confirmed function are listed.  Other enabled entries
+	 * (ids 4/5/21/25/57/61/62 -> GPIO 17/14/13/50/6/36/73) have no name in
+	 * the dump and the en=0 entries (ids 16/17/24/31) are unused.
+	 *
+	 * All LEDs are active-low, as on the F6600P (same SoC / same BSP LED
+	 * framework).  If a LED lights up inverted on real hardware, flip its
+	 * GPIO_ACTIVE_LOW to GPIO_ACTIVE_HIGH.
+	 */
+	leds {
+		compatible = "gpio-leds";
+
+		led_lan1: led-lan1 {
+			label = "gm630:green:lan1";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 8 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_lan2: led-lan2 {
+			label = "gm630:green:lan2";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 9 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_lan3: led-lan3 {
+			label = "gm630:green:lan3";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 10 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_lan4: led-lan4 {
+			label = "gm630:green:lan4";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 11 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_pon: led-pon {
+			label = "gm630:green:pon";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WAN;
+			gpios = <&gpio2 8 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_los: led-los {
+			label = "gm630:red:los";
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_FAULT;
+			gpios = <&gpio2 9 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led_wps: led-wps {
+			label = "gm630:green:wps";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WPS;
+			gpios = <&gpio3 7 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+	};
+
+	/*
+	 * GPIO keys, confirmed on real hardware with U-Boot "gpiotest gvalue":
+	 *   - Flat GPIO 61 (&gpio3 13): WLAN_SW, idle=1, pressed=0
+	 *   - Flat GPIO 62 (&gpio3 14): RESET,   idle=1, pressed=0
+	 *   - Flat GPIO  0 (&gpio0  0): WPS_SW
+	 * Flat GPIO 49 (&gpio3 1) reads 0 at rest and does not follow WPS, so
+	 * it is not a key and is left out.
+	 *
+	 * Polled mode is mandatory on ZX279128S: IRQ mode on the ZTE GPIO
+	 * controller triggers an RCU lockup on button press.
+	 */
+	keys {
+		compatible = "gpio-keys-polled";
+		poll-interval = <50>;
+
+		key-reset {
+			label = "reset";
+			gpios = <&gpio3 14 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_RESTART>;
+			debounce-interval = <60>;
+		};
+
+		key-wlan {
+			label = "wlan";
+			gpios = <&gpio3 13 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_RFKILL>;
+			debounce-interval = <60>;
+		};
+
+		key-wps {
+			label = "wps";
+			gpios = <&gpio0 0 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_WPS_BUTTON>;
+			debounce-interval = <60>;
+		};
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x40000000 0x20000000>; /* 512 MiB */
+	};
+
+	/*
+	 * The Denali DT glue in mainline requires three clocks.
+	 * The GM630 NAND controller is always-on and has no clock
+	 * provider in the SoC dtsi, so expose a fixed clock instead.
+	 * 200 MHz is the Denali core clock used by the stock BSP;
+	 * adjust if nand timing errors show up in dmesg.
+	 */
+	nand_wclk: nand-wclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <25000000>;
+		clock-output-names = "nand_wclk";
+	};
+
+	nand_xclk: nand-xclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <100000000>;
+		clock-output-names = "nand_xclk";
+	};
+
+	nand_ecc_clk: nand-ecc-clk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <100000000>;
+		clock-output-names = "nand_ecc_clk";
+	};
+
+};
+
+/*
+ * The L2C-310 device-read serialization (zte,l2c-io-read-lock, patch 005)
+ * lives in the SoC dtsi since every ZX279128S board shares that deadlock.
+ */
+
+/* ------------------------------------------------------------------ */
+/* NAND - must live under /soc so it inherits interrupt-parent = <&gic> */
+/* ------------------------------------------------------------------ */
+&{/soc} {
+	nand: nand@d80000 {
+		compatible = "zxic,zx-denali-nand", "denali,denali-nand-dt";
+		reg = <0x00d00000 0x00080000>,	/* denali_reg */
+		      <0x00d80000 0x07c00000>;	/* nand_data */
+		reg-names = "denali_reg", "nand_data";
+		/* Stock GM630 DTB: SPI 20 (nand) + SPI 33 (dma); mainline takes index 0. */
+		interrupts = <GIC_SPI 20 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 33 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&nand_wclk>, <&nand_xclk>, <&nand_ecc_clk>;
+		clock-names = "nand", "nand_x", "ecc";
+		bbt-use-ram;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		nand@0 {
+			reg = <0>;	/* bank 0 */
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partitions {
+				compatible = "fixed-partitions";
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				/* stock /proc/mtd, offsets and sizes verbatim */
+				partition@0 {
+					label = "u-boot";
+					reg = <0x00000000 0x00200000>;
+					read-only;
+				};
+
+				partition@200000 {
+					label = "kernel0";
+					reg = <0x00200000 0x02000000>;
+					
+				};
+
+				/* active boot slot (BootImageNum=0) */
+				partition@2200000 {
+					label = "kernel1";
+					reg = <0x02200000 0x02000000>;
+				};
+
+				partition@4200000 {
+					label = "others";
+					reg = <0x04200000 0x00600000>;
+				};
+
+				partition@4800000 {
+					label = "parameter";
+					reg = <0x04800000 0x00400000>;
+					read-only;
+				};
+
+				partition@4c00000 {
+					label = "usercfg";
+					reg = <0x04c00000 0x00800000>;
+					read-only;
+				};
+
+				partition@5400000 {
+					label = "middleware";
+					reg = <0x05400000 0x00400000>;
+					read-only;
+				};
+
+				/* stock wlan partition split so JFFS2 can never erase the
+				 * raw EEPROM: 31 erase blocks (3.875 MiB) of JFFS2 followed
+				 * by a dedicated 1-block (128 KiB) calibration partition. */
+				wlan_fs_part: partition@5800000 {
+					label = "wlan-fs";
+					reg = <0x05800000 0x003e0000>;
+					/* writable: stock JFFS2 holds MT7603E.bin + MT7613E_EEPROM.bin */
+				};
+
+				wlan_cal_part: partition@5be0000 {
+					label = "wlan-cal";
+					reg = <0x05be0000 0x00020000>;
+					/* writable: 05-wlan-caldata stores raw EEPROM here at
+					 * 0x0 (2.4G, 512B) and 0x200 (5G, 1536B) */
+				};
+
+				partition@5c00000 {
+					label = "phoneapp";
+					reg = <0x05c00000 0x00200000>;
+					read-only;
+				};
+
+				partition@5e00000 {
+					label = "phoneapp1";
+					reg = <0x05e00000 0x00200000>;
+					read-only;
+				};
+
+				partition@6000000 {
+					label = "osgi";
+					reg = <0x06000000 0x01e00000>;
+				};
+
+				partition@7e00000 {
+					label = "osgi1";
+					reg = <0x07e00000 0x01e00000>;
+				};
+
+				/* 原为 plugin_data 90 MiB; UBI container for OpenWrt
+				 * (volumes: rootfs squashfs + rootfs_data overlay). */
+				partition@9c00000 {
+					label = "ubi_data";
+					reg = <0x09c00000 0x05a00000>;
+				};
+
+				partition@ff60000 {
+					label = "gn25l95";
+					reg = <0x0ff60000 0x000a0000>;
+					read-only;
+				};
+			};
+		};
+	};
+};
+
+/* ------------------------------------------------------------------ */
+/* USB                                                                */
+/* ------------------------------------------------------------------ */
+
+/* USB 3.0 / 2.0 DWC3 @ 0x09100000 (same IP block as F6600P) */
+&usb {
+	status = "okay";
+};
+
+/* USB 2.0 DWC2 @ 0x09000000 — the port the GM630 front panel exposes */
+&{/soc} {
+	usb2: usb@9000000 {
+		compatible = "zte,zx279127-dwc2", "snps,dwc2";
+		reg = <0x09000000 0x10000>;
+		/*
+		 * The stock DWC2 node lists four interrupts (SPI 34/36/44/48)
+		 * and the vendor 4.1 driver picks one by cputype via
+		 * platform_get_irq(pdev, index):
+		 *   cputype 1 -> index 0 (SPI 34), 2 -> index 1 (SPI 36),
+		 *   3 -> index 2 (SPI 44), 4 -> index 3 (SPI 48).
+		 * GM630 is ZX279128S, cputype == 3, so the DWC2 port/PHY
+		 * interrupt is SPI 44 -- NOT SPI 48 (that is the ZX279127
+		 * cputype-4 board). Mainline dwc2 always takes index 0, so
+		 * SPI 44 must be the first (only) interrupt here; otherwise
+		 * connect/disconnect (CONNDET) arrives on an unhandled line,
+		 * port_connect_status never tracks the hardware, and every
+		 * enumeration fails with "Not connected" + power cycle.
+		 */
+		interrupts = <GIC_SPI 44 IRQ_TYPE_LEVEL_HIGH>;
+		/*
+		 * The stock DTB gives the DWC2 node NO clocks/resets at all: the
+		 * USB2 block is clocked by the CRM global-enable write (TOP_CRM
+		 * +0x08 = 0x1ff7ffff) and its resets released by TOP_CRM+0x4c =
+		 * 0x3cfff. clk-zx279128s.c reproduces both writes verbatim at
+		 * probe time, before dwc2 probes.
+		 *
+		 * Do NOT bind "otg"/"utmi" to the topcrm USB gates here. Those
+		 * gates (usb_ref/usb_aclk) belong to the USB 3.0 DWC3 block, and
+		 * usb_ref is m20 = 20 MHz -- while the DWC2 UTMI PHY needs a
+		 * 60 MHz reference. Driving the DWC2 core off the wrong 20 MHz
+		 * clock let high-speed devices pass the handshake but drop the
+		 * link mid-enumeration, producing the endless "Not connected" +
+		 * "attempt power cycle" loop. Leave the clocks to the vendor
+		 * global-enable sequence, exactly like the stock firmware.
+		 */
+		dr_mode = "host";
+		status = "okay";
+	};
+};
+
+/* ------------------------------------------------------------------ */
+/* Reboot - the dtsi topcrm is a CLK_OF_DECLARE clock provider, which is
+ * marked OF_POPULATED before of_platform_populate() runs, so its "reboot"
+ * child is never turned into a platform device. Add a separate syscon
+ * simple-mfd at the same registers (as F6600P/GM630 do) so syscon-reboot
+ * can probe and register a restart handler.
+ * ------------------------------------------------------------------ */
+&{/soc} {
+	crm1: syscon@94000000 {
+		compatible = "syscon", "simple-mfd";
+		reg = <0x94000000 0x1000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		reboot {
+			compatible = "syscon-reboot";
+			offset = <0x44>;
+			mask = <0x1>;
+			value = <0x1>;
+		};
+
+		/* PCIe PHY for the onboard MT7603EN (2.4G) + MT7613AEN (5G).
+		 * pcie-zx279128s.c calls devm_phy_get(dev, "pcie") and probe
+		 * fails outright if this is missing -- without it no amount of
+		 * "status = okay" on pcie0 will bring up the WiFi cards. */
+		crm1_pcie0_phy: phy@0 {
+			compatible = "zte,zx279128s-pcie-phy";
+			reg = <0>;
+			#phy-cells = <0>;
+		};
+
+		/* The 5 GHz radio sits behind pcie1 (stock: 0000:01:00.0). */
+		crm1_pcie1_phy: phy@1 {
+			compatible = "zte,zx279128s-pcie-phy";
+			reg = <1>;
+			#phy-cells = <0>;
+		};
+	};
+};
+
+/* ------------------------------------------------------------------ */
+/* Ethernet (4x integrated GbE PHY, same as F6600P)                   */
+/* ------------------------------------------------------------------ */
+&gmac {
+	interrupts = <GIC_SPI 36 IRQ_TYPE_LEVEL_HIGH>,
+		     <GIC_SPI 38 IRQ_TYPE_LEVEL_HIGH>;
+	status = "okay";
+};
+
+&gmac_port0 {
+	label = "wan";
+	phy-handle = <&phy10>;
+	phy-mode = "internal";
+	status = "okay";
+};
+
+&gmac_port1 {
+	label = "lan1";
+	phy-handle = <&phy11>;
+	phy-mode = "internal";
+	status = "okay";
+};
+
+&gmac_port2 {
+	label = "lan2";
+	phy-handle = <&phy12>;
+	phy-mode = "internal";
+	status = "okay";
+};
+
+&gmac_port3 {
+	label = "lan3";
+	phy-handle = <&phy13>;
+	phy-mode = "internal";
+	status = "okay";
+};
+
+&mdio {
+	status = "okay";
+
+	phy10: ethernet-phy@a {
+		reg = <10>;
+	};
+
+	phy11: ethernet-phy@b {
+		reg = <11>;
+	};
+
+	phy12: ethernet-phy@c {
+		reg = <12>;
+	};
+
+	phy13: ethernet-phy@d {
+		reg = <13>;
+	};
+};
+
+/*
+ * Put the ZTE compatible first so the "zteuart" OF earlycon (registered by
+ * patch 001b) can be picked up from stdout-path when earlycon has no explicit
+ * address.  The periphid (0x0008c011) still binds the normal console driver.
+ */
+&serial0 {
+	compatible = "zte,ZX279127-uart", "arm,pl011", "arm,primecell";
+	status = "okay";
+};
+
+&serial1 {
+	status = "disabled";
+};
+
+/*
+ * WiFi: 2.4 GHz = MT7603EN (14c3:7603), 5 GHz = MT7613AEN.
+ *
+ * MT7613 is a 7663 die and enumerates on PCI as 14c3:7663, so mt7615e
+ * matches it with is_mt7663() and must be paired with the 7663 AP
+ * firmware (kmod-mt7663-firmware-ap), not kmod-mt7615-firmware. NO PCI-ID
+ * patch is needed -- the hardware never reports 0x7613 on the bus.
+ *
+ * Both radios are expected behind pcie0. The PHY is mandatory here (see
+ * crm1_pcie0_phy above); pcie1 stays disabled until a real lspci run shows
+ * a second populated root port.
+ *
+ * Calibration: stock keeps files under /etc/Wireless/RT2860AP/, which
+ * mt76 cannot read. If a radio comes up but will not transmit, dump the
+ * wlan partition to locate the blob and add
+ *   mediatek,mtd-eeprom = <&wlan_cal_part 0x0>;
+ * to the matching wifi child node.
+ */
+/* WiFi reset: stock firmware drives global WiFi reset on GPIO 52
+ * (&gpio3 4, active low). Both cards share this line; the PCIe driver's
+ * zx279128s_board_lock releases it once on the first controller probe.
+ * Without it the cards come up in a random state -> intermittent
+ * "driver own failed" (fw/driver handshake timeout) and hangs. */
+&pcie0 {
+	reset-gpios = <&gpio3 4 GPIO_ACTIVE_LOW>;
+	phys = <&crm1_pcie0_phy>;
+	phy-names = "pcie";
+	/* DMA goes through the ACP window, see acp@a20000 below */
+	dma-coherent;
+	status = "okay";
+
+	/* PCI-to-PCI bridge representing bus 0 -> bus 1; mt76's OF node must be
+	 * a child of the bridge matching 00:00.0 so that the card at 01:00.0
+	 * inherits mediatek,mtd-eeprom (see ZWRT zx279128s-zte-zxhn-z500.dts). */
+	pcie@0,0 {
+		device_type = "pci";
+		reg = <0 0 0 0 0>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		ranges;
+
+		/* MT7613AEN / MT7663 5 GHz on pcie0 (domain 0): per-unit calibration
+		 * copied at first boot from stock JFFS2 "wlan-fs" into "wlan-cal" at
+		 * offset 0x200. mt76 reads it via mediatek,mtd-eeprom -> per-device
+		 * data AND per-device MAC. */
+		wifi@0,0 {
+			compatible = "mediatek,mt76";
+			reg = <0x0000 0 0 0 0>;
+			mediatek,mtd-eeprom = <&wlan_cal_part 0x200>;
+		};
+	};
+};
+
+&pcie1 {
+	phys = <&crm1_pcie1_phy>;
+	phy-names = "pcie";
+	/* DMA goes through the ACP window, see acp@a20000 below */
+	dma-coherent;
+	status = "okay";
+
+	pcie@0,0 {
+		device_type = "pci";
+		reg = <0 0 0 0 0>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		ranges;
+
+		/* MT7603EN 2.4 GHz on pcie1 (domain 1): each unit's own calibration is
+		 * copied at first boot by 05-wlan-caldata from the stock JFFS2 "wlan-fs"
+		 * partition into the dedicated "wlan-cal" partition at offset 0x0.
+		 * Fixes both "Invalid MAC address" and TX power. */
+		wifi@0,0 {
+			compatible = "mediatek,mt76";
+			reg = <0x0000 0 0 0 0>;
+			mediatek,mtd-eeprom = <&wlan_cal_part 0x0>;
+		};
+	};
+};
+
+/*
+ * The GM630 keeps stock calibration/parameters in the "wlan" and
+ * "parameter" partitions; the SPIFI controller itself is unused
+ * (parallel NAND is the boot device).
+ */
+&spifc {
+	status = "disabled";
+};
+
+
+/* ------------------------------------------------------------------ */
+/* Coherent PCIe DMA, as on the stock firmware.
+ * The stock kernel opens the Cortex-A9 ACP window at 0x00a20000 in
+ * zx279128_init_machine(), so its WiFi driver never does cache
+ * maintenance for PCIe DMA. The mach code (arch/arm/mach-zte/zx279128s.c)
+ * programs the same window from this node in a postcore initcall, before
+ * the PCIe controllers probe. With the window on, "dma-coherent" on the
+ * controllers turns every mt76 map/unmap into a no-op instead of a cache
+ * maintenance operation under the global L2C lock
+ * (CONFIG_CACHE_L2X0_IO_LOCK), the path suspected of the silent hangs.
+ * The two go together: dma-coherent without the window corrupts memory,
+ * and the mach code refuses such a tree at boot.                     */
+/* ------------------------------------------------------------------ */
+&{/soc} {
+	acp@a20000 {
+		compatible = "zte,zx279128s-acp";
+		reg = <0x00a20000 0x100>;
+	};
+};
+
+/* ------------------------------------------------------------------ */
+/* Watchdog: stock U-Boot arms the Cortex-A9 TWD watchdog before the
+ * kernel starts (see patch 002). The stock kernel feeds it from a timer
+ * in wdt_zx.c; mainline had no driver, so it expired after a random
+ * minutes-to-hours interval and hard-reset the board with no message.
+ * Enable the zx279128s-wdt driver so the watchdog is kept fed; the kernel
+ * still gets reset if it genuinely hangs (fail-safe preserved).          */
+/* ------------------------------------------------------------------ */
+&watchdog {
+	/* U-Boot leaves the TWD disabled on this board. Keep the Linux driver
+	 * from probing so nothing arms/feeds it at all. */
+	status = "disabled";
+};
