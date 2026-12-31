@@ -28,6 +28,20 @@ define Build/uImage-ramboot
 	mv $@.new $@
 endef
 
+# FIT/ramboot load address.  Keep the compressed zImage off its own
+# decompression target (0x40008000, AUTO_ZRELADDR) so bootm can unpack it
+# safely; the FIT configuration name is config-1 for U-Boot bootm <addr>#config-1.
+FIT_RAMBOOT_ADDR := 0x42800040
+
+define Build/fit-ramboot
+	$(TOPDIR)/scripts/mkits.sh -D $(DEVICE_NAME) -o $@.its -k $@ \
+		-C $(word 1,$(1)) \
+		$(if $(word 2,$(1)),-d $(word 2,$(1))) \
+		-a $(FIT_RAMBOOT_ADDR) -e $(FIT_RAMBOOT_ADDR) -c config-1 \
+		-A $(LINUX_KARCH) -v $(LINUX_VERSION)
+	$(call Build/fit-image,$(1))
+endef
+
 define Device/Default
   PROFILES := Default
   DEVICE_VENDOR := ZTE
@@ -77,9 +91,11 @@ define Device/zte_zxhn-f673av9a
   DEVICE_MODEL := ZXHN F673AV9a
   DEVICE_VARIANT := V9.0
   DEVICE_DTS := zx279128s-zte-f673av9a
+  DEVICE_DTS_CONFIG := config-1
   KERNEL_SIZE := 5120k
   KERNEL := kernel-bin
-  KERNEL_INITRAMFS := kernel-bin | append-dtb | uImage-ramboot
+  KERNEL_INITRAMFS := kernel-bin | fit-ramboot none $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
+  KERNEL_INITRAMFS_SUFFIX := .itb
   DEVICE_PACKAGES := kmod-mt7603 kmod-mt7615e kmod-mt7663-firmware-ap \
 	ppp ppp-mod-pppoe kmod-nft-offload \
 	kmod-usb3 kmod-usb-dwc3-generic-plat kmod-usb-storage kmod-usb-ledtrig-usbport \
