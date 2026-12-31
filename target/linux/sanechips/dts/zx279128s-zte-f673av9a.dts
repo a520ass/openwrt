@@ -414,6 +414,20 @@
 	snps,dis_enblslpm_quirk;
 };
 
+/* USB 2.0 DWC2 @ 0x09000000 -- the port the front panel exposes.
+ * IRQ SPI 44 (cputype=3 for ZX279128S); mainline dwc2 takes index 0.
+ * No clocks/resets here: the USB2 UTMI PHY is powered and taken out of
+ * reset by the staged TOP_CRM sequence in clk-zx279128s.c. */
+&{/soc} {
+	usb2: usb@9000000 {
+		compatible = "zte,zx279127-dwc2", "snps,dwc2";
+		reg = <0x09000000 0x10000>;
+		interrupts = <GIC_SPI 44 IRQ_TYPE_LEVEL_HIGH>;
+		dr_mode = "host";
+		status = "okay";
+	};
+};
+
 &spifc {
 	status = "okay";
 

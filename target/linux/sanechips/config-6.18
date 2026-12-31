@@ -546,3 +546,7 @@ CONFIG_REGMAP_MMIO=y
 
 # userland helpers for validating the flash layout
 CONFIG_MTD_CMDLINE_PARTS=y
+
+# USB 2.0 host controller @ 0x09000000
+CONFIG_USB_DWC2=m
+CONFIG_USB_DWC2_HOST=y
