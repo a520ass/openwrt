@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a520ass <a520ass@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 22:30:00 +0800
+Subject: [PATCH] thermal: zte: Add ZX279128S thermal sensor driver
+
+Support the on-die temperature sensor of the ZTE ZX279128S SoC.  The
+sensor sits in the CRM2 register space and is driven by pulsing the
+power-down and work bits of its configuration register; the conversion
+counter is read ten times and averaged, and the mean code is converted
+with the formula of the vendor kernel (T = C * 1550 / 1024 - 1104).
+
+The driver is bound by the "zxic,tempsensor" compatible of the stock
+device tree and registers a thermal zone, so the die temperature shows
+up in /sys/class/thermal and the critical trip of the zone is acted
+upon.  The raw counter is exported next to the platform device.
+
+Signed-off-by: a520ass <a520ass@users.noreply.github.com>
+---
+--- a/drivers/thermal/Kconfig
++++ b/drivers/thermal/Kconfig
+@@ -316,6 +316,18 @@
+ 	  interrupts when PMIC die temperature cross the threshold of
+ 	  120 degC and 140 degC.
+ 
++config ZX279128S_THERMAL
++	tristate "ZTE ZX279128S thermal sensor driver"
++	depends on THERMAL_OF && HAS_IOMEM
++	depends on SOC_ZX279128S || COMPILE_TEST
++	default SOC_ZX279128S
++	help
++	  Support for the on-die temperature sensor of the ZTE ZX279128S SoC.
++	  The temperature is reported as a thermal zone and the critical
++	  trip point of the zone is acted upon by the thermal framework.
++
++	  Say Y if you build a kernel for a board with this SoC.
++
+ config QORIQ_THERMAL
+ 	tristate "QorIQ Thermal Monitoring Unit"
+ 	depends on THERMAL_OF && HAS_IOMEM
+--- a/drivers/thermal/Makefile
++++ b/drivers/thermal/Makefile
+@@ -52,6 +52,7 @@
+ obj-$(CONFIG_IMX_SC_THERMAL)	+= imx_sc_thermal.o
+ obj-$(CONFIG_IMX8MM_THERMAL)	+= imx8mm_thermal.o
+ obj-$(CONFIG_MAX77620_THERMAL)	+= max77620_thermal.o
++obj-$(CONFIG_ZX279128S_THERMAL)	+= zx279128s_thermal.o
+ obj-$(CONFIG_QORIQ_THERMAL)	+= qoriq_thermal.o
+ obj-$(CONFIG_DA9062_THERMAL)	+= da9062-thermal.o
+ obj-y				+= intel/
