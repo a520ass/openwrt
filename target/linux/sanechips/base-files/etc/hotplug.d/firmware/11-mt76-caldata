@@ -3,6 +3,7 @@
 [ -e /lib/firmware/$FIRMWARE ] && exit 0
 
 . /lib/functions/caldata.sh
+. /lib/functions/paramtag.sh
 
 # Unified MT7915 / MT7905 / MT7916 calibration loader for ZTE/Sanechips ZX279128S/R:
 #   - D-Link DIR-X3060Z (MT7916AN + MT7976DN): chip ID 0x7916 (16 79 in EEPROM)
@@ -84,6 +85,86 @@ zte_caldata_from_jffs2() {
 	rmdir $dir 2>/dev/null
 }
 
+# --- ZTE ZXHN F673AV9a / GM630: MT7603E (2.4G) + MT7613E/MT7663 (5G) -------
+# Stock calibration lives as plain files in the JFFS2 "wlan" partition and
+# mt76 cannot read JFFS2 itself, so expose them through the firmware loader
+# (the mt76 eeprom-firmware-fallback patch requests these names when the DT
+# node has no mediatek,mtd-eeprom property):
+#   F673AV9a: caldata (512B, 0376)    / caldata5g (1536B, 6376)
+#   GM630:    MT7603E.bin (512B)      / MT7613E_EEPROM.bin (1536B)
+# F673AV9a has no per-unit 2.4G file, so fall back to the stock generic
+# MT7603E_EEPROM.bin template below.  2.4G/5G MACs are patched at
+# MT_EE_MAC_ADDR (0x4) from parameter/paramtag before mt76 reads them.
+MT7603_TEMPLATE_OCT="\003\166\013\000\000\014\103\046\140\100\003\166\303\024\377\377\377\377\003\166\303\024\000\000\000\000\000\000\000\000\000\000\000\000\260\007\200\000\140\177\375\233\377\377\377\377\377\377\377\377\377\377\042\064\000\040\377\377\000\001\000\000\000\000\000\000\042\000\000\000\000\000\000\000\000\000\000\000\340\001\200\000\000\224\100\260\100\311\040\302\302\302\100\311\040\302\302\302\000\000\000\000\000\000\000\000\000\000\000\000\000\000\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\313\313\307\307\304\300\300\310\304\310\307\304\302\300\000\000\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\000\000\000\000\244\206\204\210\000\000\000\000\000\000\000\000\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\000\000\000\000\000\000\000\000\000\000\000\000\000\000\377\040\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377"
+
+zte_wifi_eeprom_load() {
+	local board="$1" fw="$2"
+	local part dir=/tmp/wifi-caldata name id sz what want_id want_sz
+	local cand mac found=0
+
+	part=$(find_mtd_part wlan)
+	[ -n "$part" ] || caldata_die "no mtd device found for partition wlan"
+
+	case "$fw" in
+	mediatek/mt7603e_eeprom.bin)
+		what=24; want_id=0376; want_sz=512
+		case "$board" in
+		zte,zxhn-gm630) cand="MT7603E.bin MT7603E_EEPROM.bin" ;;
+		*) cand="caldata MT7603E_EEPROM.bin MT7603E.bin" ;;
+		esac
+		;;
+	mediatek/mt7663e_eeprom.bin)
+		what=5g; want_id=6376; want_sz=1536
+		case "$board" in
+		zte,zxhn-gm630) cand="MT7613E_EEPROM.bin caldata5g" ;;
+		*) cand="caldata5g MT7613E_EEPROM.bin" ;;
+		esac
+		;;
+	*) return 0 ;;
+	esac
+
+	dir=/tmp/wifi-caldata
+	mkdir -p "$dir"
+	if ! grep -qs " $dir " /proc/mounts; then
+		mount -t jffs2 -o ro "$part" "$dir" 2>/dev/null || {
+			rmdir "$dir" 2>/dev/null
+			echo "caldata: failed to mount $part" > /dev/kmsg
+			return 0
+		}
+	fi
+
+	for name in $cand; do
+		[ -f "$dir/$name" ] || continue
+		id=$(hexdump -v -n 2 -e '2/1 "%02x"' "$dir/$name" 2>/dev/null)
+		sz=$(wc -c < "$dir/$name" 2>/dev/null || echo 0)
+		[ "$id" = "$want_id" ] && [ "$sz" = "$want_sz" ] || continue
+		mkdir -p "$(dirname "/lib/firmware/$fw")"
+		caldata_from_file "$dir/$name" 0x0 "$want_sz" || \
+			caldata_die "failed to extract $name from $part"
+		found=1
+		break
+	done
+
+	umount "$dir" 2>/dev/null
+	rmdir "$dir" 2>/dev/null
+
+	if [ "$found" = "0" ]; then
+		if [ "$what" = "24" ] && [ "$board" != "zte,zxhn-gm630" ]; then
+			mkdir -p "$(dirname "/lib/firmware/$fw")"
+			printf "$MT7603_TEMPLATE_OCT" > "/lib/firmware/$fw"
+			found=1
+		else
+			echo "caldata: no $fw source in $part ($board)" > /dev/kmsg
+			return 0
+		fi
+	fi
+
+	mac=$(factory_mac "$what")
+	if valid_mac "$mac"; then
+		patch_mac "/lib/firmware/$fw" "$mac"
+	fi
+}
+
 board=$(board_name)
 
 case "$FIRMWARE" in
@@ -93,6 +174,14 @@ case "$FIRMWARE" in
 	case "$board" in
 	dlink,dir-x1860z|dlink,dir-x3060z|zte,zxhn-f6600p|zte,zxhn-h3600|zte,zxhn-e2631)
 		zte_caldata_from_jffs2
+		;;
+	esac
+	;;
+"mediatek/mt7603e_eeprom.bin"|\
+"mediatek/mt7663e_eeprom.bin")
+	case "$board" in
+	zte,zxhn-gm630|zte,zxhn-f673av9a|zte,zxhn-f673av9a-jffs2)
+		zte_wifi_eeprom_load "$board" "$FIRMWARE"
 		;;
 	esac
 	;;
