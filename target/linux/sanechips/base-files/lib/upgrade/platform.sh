@@ -282,20 +282,22 @@ gm630_do_upgrade() {
 }
 
 
-# --- ZTE F673AV9A "JFFS2" variant (ZX27912x, 256 MiB SPI-NAND): kernel in
-# the kernel1 MTD slot (ZTE head + JFFS2 volume holding "0uImage", which
-# U-Boot extracts by name), rootfs in a UBI container on the "ubi_data" MTD
-# partition (stock plugin_data).  Same squashfs-on-UBI layout as GM630:
-# volume "rootfs" (squashfs) + "rootfs_data" (autoresize overlay).
-# The default zte_zxhn-f673av9a stays on FIT + big nand-ubi below.
-ZTE_SPI_UBIPART="ubi_data"
-ZTE_SPI_KERNPART="kernel1"
+# --- ZTE F673AV9A "JFFS2" variant (ZX27912x, 256 MiB SPI-NAND): the stock
+# 32 MiB kernel1 slot is split into an 8 MiB "kernel" MTD partition (ZTE head
+# + JFFS2 volume holding "0uImage", which U-Boot extracts by name) and a
+# 24 MiB "ubi" MTD partition holding the rootfs UBI container.  Other stock
+# partitions (kernel2, osgi1, osgi2, plugin_data) are left untouched.  Same
+# squashfs-on-UBI layout as GM630: volume "rootfs" (squashfs) + "rootfs_data"
+# (autoresize overlay).  The default zte_zxhn-f673av9a stays on FIT + big
+# nand-ubi below.
+ZTE_SPI_UBIPART="ubi"
+ZTE_SPI_KERNPART="kernel"
 
 zte_spi_ubi_initramfs_prepare() {
-	# From initramfs (first migration / recovery) ubi_data may still hold
-	# stock JFFS2/plugin_data or a stale UBI; reformat it so the volume
-	# recreation in nand_upgrade_prepare_ubi() starts clean. On a running
-	# system (rootfs_type="ubi") leave it alone.
+	# From initramfs (first migration / recovery) the ubi partition may still
+	# hold the tail of the stock kernel1 JFFS2 or a stale UBI; reformat it so
+	# the volume recreation in nand_upgrade_prepare_ubi() starts clean. On a
+	# running system (rootfs_type="ubi") leave it alone.
 	[ "$(rootfs_type)" = "tmpfs" ] || return 0
 
 	local mtdnum="$(find_mtd_index "$ZTE_SPI_UBIPART")"
@@ -371,7 +373,7 @@ f673av9a_jffs2_do_upgrade()  { zte_spi_ubi_do_upgrade "$1" zte_zxhn-f673av9a-jff
 # 已并进这个 UBI，所以这里既没有 ZTE 0x140/gen-B 头，也没有 JFFS2 内核槽，
 # 走标准 nand_do_upgrade。两板的差别只在 board 名上。
 #
-# 注意：F653GV9 和默认 F673AV9a 用这套大分区；老"kernel1 槽 + ubi_data
+# 注意：F653GV9 和默认 F673AV9a 用这套大分区；老"kernel1 槽拆分 + ubi
 # 容器"布局只剩上面的 zte_zxhn-f673av9a-jffs2 变体在用，走 zte_spi_ubi_*。
 NAND_UBI_KERNPART="kernel"
 NAND_UBI_UBIPART="ubi"

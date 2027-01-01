@@ -2,12 +2,14 @@
 /*
  * ZTE ZXHN F673AV9A "JFFS2" variant (ZX279128S, 256 MiB SPI NAND)
  *
- * This variant keeps the old U-Boot layout: the kernel lives in the 32 MiB
- * kernel1 slot inside a ZTE 0x140 header + JFFS2 volume holding "0uImage",
- * and the rootfs/overlay live in a UBI container on the 65 MiB ubi_data
- * partition (stock plugin_data).  The FIT + big nand-ubi layout remains the
- * default zte_zxhn-f673av9a device; both DTS files share all board hardware
- * (PCIe, WiFi, USB, LEDs, keys), only the flash layout differs.
+ * This variant keeps the old U-Boot layout: the stock 32 MiB kernel1 slot
+ * is split into an 8 MiB "kernel" partition holding a ZTE 0x140 header +
+ * JFFS2 volume with "0uImage", and a 24 MiB "ubi" partition holding the
+ * rootfs/overlay UBI container.  Every other stock partition (kernel2,
+ * osgi1, osgi2, plugin_data) is left untouched.  The FIT + big nand-ubi
+ * layout remains the default zte_zxhn-f673av9a device; both DTS files share
+ * all board hardware (PCIe, WiFi, USB, LEDs, keys), only the flash layout
+ * differs.
  *
  * Hardware facts extracted from the stock kernel DTB (appended DTB of
  * 0uImage, 7855 B) and the U-Boot serial log:
@@ -68,14 +70,15 @@
 		 * bootargs-override (CONFIG_CMDLINE_OVERRIDE, patch 901) fully
 		 * replaces the bootloader cmdline -- only for this board.
 		 *
-		 * 老式 JFFS2 内核槽：kernel1（0x1a00000，32 MiB）里是
-		 * ZTE 0x140 头 + JFFS2 卷(0uImage)，U-Boot 从 JFFS2 按文件名取
-		 * 0uImage；rootfs 在 ubi_data（0xbe00000，65 MiB）的 UBI 容器里，
-		 * 卷 rootfs（squashfs）+ rootfs_data（ubifs）。因为 ubi_data 分区
-		 * 不带 compatible = "linux,ubi"，bootargs 需要显式 ubi.mtd=。
-		 * earlycon 仍由 CONFIG_CMDLINE（EXTEND）追加。
+		 * 老式 JFFS2 内核槽：原厂 kernel1（0x1a00000，32 MiB）拆成
+		 *   kernel 0x1a00000..0x2200000（8 MiB，ZTE 0x140 头 + JFFS2 0uImage）
+		 *   ubi    0x2200000..0x3a00000（24 MiB，rootfs + rootfs_data）
+		 * U-Boot 从 kernel 分区的 JFFS2 卷里按文件名取 0uImage；rootfs 在
+		 * ubi 分区的 UBI 容器里（卷 rootfs=squashfs，rootfs_data=ubifs）。
+		 * 因为 ubi 分区不带 compatible = "linux,ubi"，bootargs 需要显式
+		 * ubi.mtd=。earlycon 仍由 CONFIG_CMDLINE（EXTEND）追加。
 		 */
-		bootargs-override = "console=ttyAMA0,115200n8 ubi.mtd=ubi_data ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
+		bootargs-override = "console=ttyAMA0,115200n8 ubi.mtd=ubi ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
 	};
 
 	/*
@@ -242,12 +245,14 @@
 			 *   mtd10 osgi2          0x8c00000..0xbe00000
 			 *   mtd11 plugin_data    0xbe00000..0xff00000
 			 *
-			 * 本变体保留原厂分区布局（JFFS2 内核槽 + ubi_data）：
-			 *   kernel1      0x1a00000..0x3a00000  (32 MiB, ZTE 头+JFFS2 0uImage)
+			 * 本变体只把原厂 kernel1（32 MiB）拆成 kernel 8 MiB + ubi 24 MiB，
+			 * 其余分区保持原厂：
+			 *   kernel       0x1a00000..0x2200000  (8 MiB, ZTE 头+JFFS2 0uImage)
+			 *   ubi          0x2200000..0x3a00000  (24 MiB, squashfs+overlay)
 			 *   kernel2      0x3a00000..0x5a00000  (32 MiB)
 			 *   osgi1        0x5a00000..0x8c00000  (50 MiB)
 			 *   osgi2        0x8c00000..0xbe00000  (50 MiB)
-			 *   ubi_data     0xbe00000..0xff00000  (65 MiB, squashfs+overlay)
+			 *   plugin_data  0xbe00000..0xff00000  (65 MiB)
 			 */
 			partition@0 {
 				label = "u-boot";
@@ -293,12 +298,20 @@
 				reg = <0x1600000 0x0400000>;
 			};
 
-			/* 老式内核槽：kernel1 32 MiB（ZTE 0x140 头 + JFFS2 0uImage），
-			 * 下面保留原厂 kernel2/osgi1/osgi2 分区（只读数据不回收），
-			 * 原厂 plugin_data 改作 ubi_data，放 OpenWrt 的 rootfs UBI。 */
+			/* 原厂 kernel1（32 MiB）拆成两半：前 8 MiB 给内核（ZTE 0x140
+			 * 头 + JFFS2 0uImage），后 24 MiB 给 UBI rootfs。 */
 			partition@1a00000 {
-				label = "kernel1";
-				reg = <0x1a00000 0x02000000>;
+				label = "kernel";
+				reg = <0x1a00000 0x00800000>;
+			};
+
+			/* UBI 容器由 ubinize（UBINIZE_OPTS := -E 5）生成，卷 rootfs
+			 * （squashfs，ubiblock 只读挂载）+ rootfs_data（ubifs 覆盖层，
+			 * 首次启动由 fstools 扩满）。bootargs 里用 ubi.mtd=ubi 指定，
+			 * 因此这里不加 compatible = "linux,ubi"。 */
+			partition@2200000 {
+				label = "ubi";
+				reg = <0x2200000 0x01800000>;
 			};
 
 			partition@3a00000 {
@@ -316,12 +329,9 @@
 				reg = <0x8c00000 0x03200000>;
 			};
 
-			/* 原厂 plugin_data：UBI 容器由 ubinize（UBINIZE_OPTS := -E 5）
-			 * 生成，卷 rootfs（squashfs，ubiblock 只读挂载）+ rootfs_data
-			 * （ubifs 覆盖层，首次启动由 fstools 扩满）。bootargs 里用
-			 * ubi.mtd=ubi_data 指定，因此这里不加 compatible = "linux,ubi"。 */
+			/* 原厂 plugin_data 保持原样，不再用作 OpenWrt 的 rootfs UBI。 */
 			partition@be00000 {
-				label = "ubi_data";
+				label = "plugin_data";
 				reg = <0xbe00000 0x04100000>;
 			};
 		};
