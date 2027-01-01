@@ -34,7 +34,8 @@ zte,zxhn-gm630)
 	ucidef_set_led_netdev "lan3" "LAN3" "gm630:green:lan3" "lan2" "link tx rx"
 	ucidef_set_led_netdev "lan4" "LAN4" "gm630:green:lan4" "lan3" "link tx rx"
 	;;
-zte,zxhn-f673av9a)
+zte,zxhn-f673av9a|\
+zte,zxhn-f673av9a-jffs2)
 	# LAN LEDs 1..4 map to the physical ports; the first port is the WAN
 	# in the OpenWrt default layout, so lan1:green follows "wan" and the
 	# rest follow lan1/lan2/lan3 (same SoC/LED scheme as GM630/F6600P).

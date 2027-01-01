@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# ZTE ZXHN F673AV9A "JFFS2" variant (ZX279128S, 256 MiB SPI NAND, GPON ONT).
+#
+# The stock U-Boot loads the kernel from a JFFS2 volume "0uImage" inside the
+# 32 MiB kernel1 slot at 0x1a00000, behind a 0x140-byte ZTE header:
+#
+#   +0x00000  ZTE header 0x140  (tools/zte_f673av9a_kernel_image.py)
+#   +0x00140  0x00 fill
+#   +0x20000  JFFS2 volume containing "0uImage"
+#
+# The rootfs/overlay live in a UBI container on ubi_data (0xbe00000, 65 MiB),
+# same as the older 6.18 tree before the FIT + big nand-ubi switch.
+#
+# The default zte_zxhn-f673av9a device remains FIT + big nand-ubi; this
+# variant is for bootloaders/boards that still use the JFFS2 kernel slot.
+
+define Build/zte-f673av9a-hdr
+	python3 $(TOPDIR)/tools/zte_f673av9a_kernel_image.py \
+		pack $@ -o $@.new --jffs2-pad 0 --no-pad --quiet
+	mv $@.new $@
+endef
+
+define Device/zte_zxhn-f673av9a-jffs2
+  DEVICE_VENDOR := ZTE
+  DEVICE_MODEL := ZXHN F673AV9A
+  DEVICE_VARIANT := JFFS2
+  DEVICE_DTS := zx279128s-zte-zxhn-f673av9a-jffs2
+  DEVICE_DTS_DIR := $(TOPDIR)/target/linux/sanechips/dts
+  KERNEL_LOADADDR := 0x40008000
+  KERNEL_ENTRY := 0x40008000
+  KERNEL_SIZE := 32768k
+
+  # Production: legacy uImage wrapped in ZTE 0x140 header + JFFS2(0uImage).
+  KERNEL := kernel-bin | append-dtb | uImage none | \
+	check-size $$(KERNEL_SIZE) | zte-f673av9a-hdr
+
+  # Smoke test: ramboot uImage over tftp.
+  KERNEL_INITRAMFS := kernel-bin | append-dtb | uImage-ramboot
+  KERNEL_INITRAMFS_SUFFIX := .uImage
+
+  # ubi_data partition is 65 MiB (0xbe00000..0xff00000).
+  # NOTE: no inline comment on IMAGE_SIZE -- it would leave trailing spaces
+  # in the value and break scripts/json_add_image_info.py (get_numerical_size).
+  IMAGE_SIZE := 66560k
+  PAGESIZE := 2048
+  BLOCKSIZE := 128k
+  UBINIZE_OPTS := -E 5
+
+  DEVICE_PACKAGES := \
+	kmod-usb-dwc2 kmod-usb3 kmod-usb-dwc3 kmod-usb-dwc3-generic-plat \
+	kmod-usb-storage kmod-usb-ledtrig-usbport \
+	kmod-fs-ext4 kmod-fs-vfat kmod-nls-cp437 kmod-nls-iso8859-1 kmod-nls-utf8 \
+	kmod-mtd-rw nand-utils usbutils block-mount \
+	kmod-mt7603 kmod-mt7615e kmod-mt7663-firmware-ap wireless-regdb \
+	kmod-nft-offload libustream-mbedtls \
+	luci luci-proto-ppp luci-app-ttyd ttyd luci-theme-bootstrap
+  # sysupgrade.tar: kernel (ZTE header + JFFS2 0uImage) -> kernel1 slot,
+  #   root (squashfs) -> UBI "rootfs" volume on ubi_data.
+  # factory.ubi: pure UBI image for ubi_data (rootfs + rootfs_data volumes).
+  IMAGES := sysupgrade.tar factory.ubi
+  IMAGE/sysupgrade.tar := sysupgrade-tar | append-metadata
+  IMAGE/factory.ubi := append-ubi | check-size $$$$(IMAGE_SIZE)
+endef
+TARGET_DEVICES += zte_zxhn-f673av9a-jffs2

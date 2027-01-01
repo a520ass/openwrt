@@ -77,6 +77,8 @@ include $(TOPDIR)/target/linux/sanechips/image/Makefile.zxhn-gm630
 
 include $(TOPDIR)/target/linux/sanechips/image/Makefile.zxhn-f673av9a
 
+include $(TOPDIR)/target/linux/sanechips/image/Makefile.zxhn-f673av9a-jffs2
+
 include $(TOPDIR)/target/linux/sanechips/image/Makefile.zxhn-f653gv9
 
 $(eval $(call BuildImage))

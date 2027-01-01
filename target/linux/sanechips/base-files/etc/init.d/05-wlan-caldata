@@ -189,7 +189,7 @@ factory_macs() {
 	. /lib/functions.sh
 	board=$(board_name)
 	case "$board" in
-	zte,zxhn-gm630|zte,zxhn-f673av9a) ;;
+	zte,zxhn-gm630|zte,zxhn-f673av9a|zte,zxhn-f673av9a-jffs2) ;;
 	*) return 0 ;;
 	esac
 
@@ -223,7 +223,7 @@ wlan_caldata() {
 	. /lib/functions.sh
 	board=$(board_name)
 	case "$board" in
-	zte,zxhn-gm630|zte,zxhn-f673av9a) ;;
+	zte,zxhn-gm630|zte,zxhn-f673av9a|zte,zxhn-f673av9a-jffs2) ;;
 	*)
 		return 0
 		;;
@@ -270,7 +270,7 @@ wlan_caldata() {
 		}
 	fi
 
-	if [ "$board" = "zte,zxhn-f673av9a" ]; then
+	if [ "$board" = "zte,zxhn-f673av9a" ] || [ "$board" = "zte,zxhn-f673av9a-jffs2" ]; then
 		# 5G: stock per-unit calibration, magic 6376, ready to use as-is.
 		[ -s "$m5g" ] || cp "$mnt/caldata5g" "$m5g" 2>/dev/null
 		# 2.4G: no per-unit caldata on this board, use stock generic template.

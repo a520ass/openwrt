@@ -282,6 +282,87 @@ gm630_do_upgrade() {
 }
 
 
+# --- ZTE F673AV9A "JFFS2" variant (ZX27912x, 256 MiB SPI-NAND): kernel in
+# the kernel1 MTD slot (ZTE head + JFFS2 volume holding "0uImage", which
+# U-Boot extracts by name), rootfs in a UBI container on the "ubi_data" MTD
+# partition (stock plugin_data).  Same squashfs-on-UBI layout as GM630:
+# volume "rootfs" (squashfs) + "rootfs_data" (autoresize overlay).
+# The default zte_zxhn-f673av9a stays on FIT + big nand-ubi below.
+ZTE_SPI_UBIPART="ubi_data"
+ZTE_SPI_KERNPART="kernel1"
+
+zte_spi_ubi_initramfs_prepare() {
+	# From initramfs (first migration / recovery) ubi_data may still hold
+	# stock JFFS2/plugin_data or a stale UBI; reformat it so the volume
+	# recreation in nand_upgrade_prepare_ubi() starts clean. On a running
+	# system (rootfs_type="ubi") leave it alone.
+	[ "$(rootfs_type)" = "tmpfs" ] || return 0
+
+	local mtdnum="$(find_mtd_index "$ZTE_SPI_UBIPART")"
+	[ -n "$mtdnum" ] || {
+		echo "unable to find mtd partition $ZTE_SPI_UBIPART"
+		return 1
+	}
+
+	ubidetach -m "$mtdnum" 2>/dev/null || :
+	ubiformat "/dev/mtd$mtdnum" -y || {
+		echo "failed to format $ZTE_SPI_UBIPART"
+		return 1
+	}
+	return 0
+}
+
+zte_spi_ubi_check_image() {
+	local tar_file="$1" board="$2" board_dir magic fs
+
+	[ "$#" -eq 2 ] || return 1
+
+	# Verifies tar/CONTROL structure and that root is a known type.
+	nand_do_platform_check "$board" "$tar_file" || return 1
+
+	board_dir="$(tar tf "$tar_file" | grep -m 1 '^sysupgrade-.*/$')"
+	board_dir="${board_dir%/}"
+
+	# kernel must carry the ZTE 0x140/gen-B header magic
+	magic="$(tar xOf "$tar_file" "$board_dir/kernel" 2>/dev/null | \
+		dd bs=16 count=1 2>/dev/null | hexdump -v -e '16/1 "%02x"')"
+	[ "$magic" = "999999994444444455555555aaaaaaaa" ] || {
+		echo "Invalid image: kernel lacks the ZTE header"
+		return 1
+	}
+	# ...and a JFFS2 volume at 0x20000 holding the "0uImage" U-Boot loads.
+	magic="$(tar xOf "$tar_file" "$board_dir/kernel" 2>/dev/null | \
+		dd bs=1 skip=131072 count=2 2>/dev/null | hexdump -v -e '2/1 "%02x"')"
+	[ "$magic" = "8519" ] || {
+		echo "Invalid image: expected a JFFS2 volume at 0x20000"
+		return 1
+	}
+
+	# root must be a squashfs (goes into the UBI rootfs volume)
+	fs="$(identify_tar "$tar_file" cat "$board_dir/root")"
+	[ "$fs" = "squashfs" ] || {
+		echo "Invalid image: expected squashfs for the UBI rootfs volume"
+		return 1
+	}
+	return 0
+}
+
+zte_spi_ubi_do_upgrade() {
+	local tar_file="$1"
+
+	zte_spi_ubi_check_image "$tar_file" "$2" || nand_do_upgrade_failed
+	zte_spi_ubi_initramfs_prepare || nand_do_upgrade_failed
+
+	CI_KERNPART="$ZTE_SPI_KERNPART"
+	CI_UBIPART="$ZTE_SPI_UBIPART"
+	CI_ROOTPART="rootfs"
+
+	nand_do_upgrade "$tar_file"
+}
+
+f673av9a_jffs2_check_image() { zte_spi_ubi_check_image "$1" zte_zxhn-f673av9a-jffs2; }
+f673av9a_jffs2_do_upgrade()  { zte_spi_ubi_do_upgrade "$1" zte_zxhn-f673av9a-jffs2; }
+
 # --- ZTE ZXHN F673AV9A / ZXHN F653GV9 (ZX27912x, 256 MiB SPI-NAND): 大分区
 # nand-ubi。kernel 是 0x1a00000 上的裸 FIT(.itb)（U-Boot 侧 bootm
 # <addr>#config-1，配置名由镜像里的 ITS 给出），rootfs 在 0x2a00000 起的
@@ -290,8 +371,8 @@ gm630_do_upgrade() {
 # 已并进这个 UBI，所以这里既没有 ZTE 0x140/gen-B 头，也没有 JFFS2 内核槽，
 # 走标准 nand_do_upgrade。两板的差别只在 board 名上。
 #
-# 注意：本 target 里没有任何设备再用"kernel1 槽 + ubi_data 容器"的老布局，
-# 老的 ZTE_SPI_UBIPART / zte_spi_ubi_* 已随 F653GV9 改造一起删掉。
+# 注意：F653GV9 和默认 F673AV9a 用这套大分区；老"kernel1 槽 + ubi_data
+# 容器"布局只剩上面的 zte_zxhn-f673av9a-jffs2 变体在用，走 zte_spi_ubi_*。
 NAND_UBI_KERNPART="kernel"
 NAND_UBI_UBIPART="ubi"
 NAND_UBI_KERNEL_MAX=$((0x1000000))	# kernel 分区 16 MiB
@@ -389,6 +470,10 @@ platform_check_image() {
 		zxhn_f673av9a_check_image "$1"
 		return $?
 		;;
+	zte,zxhn-f673av9a-jffs2)
+		f673av9a_jffs2_check_image "$1"
+		return $?
+		;;
 	zte,zxhn-f653gv9)
 		zxhn_f653gv9_check_image "$1"
 		return $?
@@ -410,6 +495,9 @@ platform_do_upgrade() {
 		;;
 	zte,zxhn-f673av9a)
 		zxhn_f673av9a_do_upgrade "$1"
+		;;
+	zte,zxhn-f673av9a-jffs2)
+		f673av9a_jffs2_do_upgrade "$1"
 		;;
 	zte,zxhn-f653gv9)
 		zxhn_f653gv9_do_upgrade "$1"

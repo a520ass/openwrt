@@ -90,7 +90,8 @@ zte,zxhn-f6600p)
 	zte_setup_macs "tagparam" 0x62 0x6e
 	;;
 zte,zxhn-gm630|\
-zte,zxhn-f673av9a)
+zte,zxhn-f673av9a|\
+zte,zxhn-f673av9a-jffs2)
 	ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"
 	;;
 zte,zxhn-e2631)
