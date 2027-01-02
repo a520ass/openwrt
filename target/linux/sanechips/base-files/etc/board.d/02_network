@@ -15,7 +15,7 @@
 #   ZTE ZXHN F6600P:          LAN @ 0x62,  WAN @ 0x6e   (partition "tagparam")
 #
 # ZTE ZXHN GM630 / ZXHN F673AV9a factory MACs (LAN/WAN/2.4G/5G) are set at
-# boot (START=05) by init.d/05-wlan-caldata::factory_macs, which reads the
+# boot (START=05) by init.d/05-factory-macs::factory_macs, which reads the
 # TAGH0201 "paramtag" table from the read-only "parameter" partition after
 # jffs2 is up. Doing it here in board.d (preinit) would be a one-shot,
 # silent-on-failure operation and would not refresh a /etc/config/network

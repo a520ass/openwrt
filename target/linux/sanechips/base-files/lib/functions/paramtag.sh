@@ -1,4 +1,4 @@
-# Factory MAC lookup helpers shared by 05-wlan-caldata and 11-mt76-caldata.
+# Factory MAC lookup helpers shared by 05-factory-macs and 11-mt76-caldata.
 #
 # Both F673AV9a and GM630 keep a TAGH0201 "paramtag" file in the read-only
 # JFFS2 "parameter" partition: a chain of 12-byte TLVs
